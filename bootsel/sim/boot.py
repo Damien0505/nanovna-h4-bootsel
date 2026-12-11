@@ -1,0 +1,102 @@
+"""Drive the boot selector in the emulator and report what happened.
+
+Usage:  python boot.py [--real] [--trace]
+          --real   use the three actual relinked firmware images (slow)
+          --png    write what the panel was shown to screen-N.png
+"""
+import sys, os, struct, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fat16 import Fat16
+from h4sim import H4, FLASH_BASE
+from symbols import load, whereis
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_R0, UC_ARM_REG_PC
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOADER_BIN = os.path.join(HERE, "..", "loader", "build", "bootsel.bin")
+LOADER_ELF = os.path.join(HERE, "..", "loader", "build", "bootsel.elf")
+ART = os.path.join(HERE, "..", "artifacts")
+
+APP_BASE = 0x08004000
+STATE = 0x08003800
+
+
+def crc32(data):
+    crc = 0xFFFFFFFF
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0xEDB88320 if crc & 1 else 0)
+    return crc ^ 0xFFFFFFFF
+
+
+def cstr(uc, addr, limit=120):
+    out = bytearray()
+    for i in range(limit):
+        b = uc.mem_read(addr + i, 1)[0]
+        if not b:
+            break
+        out.append(b)
+    return out.decode("latin1")
+
+
+def parse_state(flash):
+    magic, version = struct.unpack_from("<II", flash, 0x3800)
+    name = bytes(flash[0x3808:0x381C]).split(b"\x00")[0].decode("latin1")
+    ln, crc, ss, sl, own = struct.unpack_from("<5I", flash, 0x381C)
+    return dict(magic=magic, version=version, name=name, image_len=ln,
+                image_crc=crc, set_start=ss, set_len=sl, own_crc=own)
+
+
+def jog_script(*windows):
+    def fn(n):
+        for a, b, held in windows:
+            if a <= n < b:
+                return held
+        return set()
+    return fn
+
+
+class Run:
+    """One emulated power-on."""
+
+    def __init__(self, card, jog, flash_preset=None, label=""):
+        self.loader = open(LOADER_BIN, "rb").read()
+        self.syms, self.by_addr = load(LOADER_ELF)
+        self.h = H4(self.loader, card, jog=jog)
+        if flash_preset:
+            for addr, data in flash_preset:
+                o = addr - FLASH_BASE
+                self.h.flash[o:o + len(data)] = data
+                self.h.uc.mem_write(addr, bytes(data))
+        self.died = None
+        self.label = label
+
+        die = self.syms["die"]
+        def on_die(uc, addr, size, _):
+            self.died = cstr(uc, uc.reg_read(UC_ARM_REG_R0))
+            uc.emu_stop()
+        self.h.uc.hook_add(UC_HOOK_CODE, on_die, begin=die, end=die)
+
+    def go(self, budget=300_000_000):
+        t0 = time.time()
+        self.result = self.h.run(max_instr=budget)
+        self.secs = time.time() - t0
+        return self
+
+    def report(self):
+        h = self.h
+        print("--- %s" % (self.label or "run"))
+        if self.died:
+            print("    DIED: %r" % self.died)
+        print("    result      : %s" % self.result)
+        print("    app entered : %s" % h.app_entered)
+        print("    VTOR        : 0x%08X" % h.vtor)
+        print("    flash erases: %d pages   programs: %d halfwords   PGERR: %d"
+              % (h.erases, h.programs, h.pg_errors))
+        print("    sd           : %d sector reads, %d writes" % (h.sd.reads, h.sd.writes))
+        print("    spi bytes    : %d" % h.spi_bytes)
+        print("    emulated in  : %.1f s" % self.secs)
+        if h.log:
+            print("    log          : %s" % h.log[:4])
+        return self

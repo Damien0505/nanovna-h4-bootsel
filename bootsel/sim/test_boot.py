@@ -1,0 +1,156 @@
+"""Emulated boot-selector tests. Run: python test_boot.py"""
+import sys, os, struct
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fat16 import Fat16
+from boot import Run, jog_script, crc32, parse_state, HERE
+
+APP_BASE = 0x08004000
+PASS, FAIL = [], []
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append(name)
+    print("    [%s] %s%s" % ("ok" if cond else "FAIL", name,
+                             ("  -- " + detail) if detail and not cond else ""))
+
+
+def make_fw(size, entry=0x08004101):
+    body = bytearray((i * 7 + 3) & 0xFF for i in range(size))
+    body[0:8] = struct.pack("<II", 0x2000A000, entry)
+    return bytes(body)
+
+
+def card_with(files, index):
+    f = Fat16(16)
+    d = f.mkdir("FIRMWARE")
+    f.add_file(d, "INDEX.TXT", index.encode("ascii"))
+    for n, data in files:
+        f.add_file(d, n, data)
+    return f.finish()
+
+
+# jog: held at power-on so the menu appears, released, then one press.
+MENU_THEN_PICK = jog_script((0, 4, {"push"}), (40, 70, {"push"}))
+PICK_SECOND    = jog_script((0, 4, {"push"}), (40, 48, {"down"}), (80, 110, {"push"}))
+
+
+def t_fresh_install():
+    print("\n=== fresh install onto a blank slot ===")
+    fw = make_fw(8192)
+    card = card_with([("TESTFW.BIN", fw)],
+                     "# name | file | settings start | settings length\n"
+                     "TestFW | TESTFW.BIN | 0x08023800 | 0x1C800\n")
+    r = Run(card, MENU_THEN_PICK, label="fresh install").go().report()
+    h = r.h
+    check("no die()", r.died is None, repr(r.died))
+    check("jumped to the app", h.app_entered)
+    check("VTOR set to app base", h.vtor == APP_BASE, hex(h.vtor))
+    check("slot holds the image byte for byte",
+          bytes(h.flash[0x4000:0x4000 + len(fw)]) == fw)
+    check("no program errors", h.pg_errors == 0, str(h.pg_errors))
+    st = parse_state(h.flash)
+    check("state magic", st["magic"] == 0x53425645, hex(st["magic"]))
+    check("state name", st["name"] == "TestFW", st["name"])
+    check("state image_len", st["image_len"] == len(fw), str(st["image_len"]))
+    check("state image_crc", st["image_crc"] == crc32(fw),
+          "%08X vs %08X" % (st["image_crc"], crc32(fw)))
+    check("state settings range", st["set_start"] == 0x08023800
+          and st["set_len"] == 0x1C800)
+    check("erased the whole app region, not just the image",
+          h.erases >= (0x40000 - 0x4000) // 0x800,
+          "%d pages" % h.erases)
+    return h, fw
+
+
+def t_fast_path(prev_flash, fw):
+    """Second power-on, nothing held: must boot without touching the card."""
+    print("\n=== warm boot, nothing held (fast path) ===")
+    card = card_with([("TESTFW.BIN", fw)],
+                     "TestFW | TESTFW.BIN | 0x08023800 | 0x1C800\n")
+    preset = [(0x08003800, bytes(prev_flash[0x3800:0x4000])),
+              (0x08004000, bytes(prev_flash[0x4000:0x40000]))]
+    r = Run(card, jog_script(), flash_preset=preset, label="warm boot").go().report()
+    h = r.h
+    check("no die()", r.died is None, repr(r.died))
+    check("jumped to the app", h.app_entered)
+    check("did not read the card at all", h.sd.reads == 0, "%d reads" % h.sd.reads)
+    check("did not erase anything", h.erases == 0, "%d pages" % h.erases)
+    check("did not program anything", h.programs == 0, "%d" % h.programs)
+    check("never lit the panel", len(h.lcd.cmds) == 0, "%d cmds" % len(h.lcd.cmds))
+
+
+def t_corrupt_slot(prev_flash, fw):
+    """A slot that fails its CRC must fall back to the menu, not boot."""
+    print("\n=== warm boot with a corrupted slot ===")
+    card = card_with([("TESTFW.BIN", fw)],
+                     "TestFW | TESTFW.BIN | 0x08023800 | 0x1C800\n")
+    broken = bytearray(prev_flash[0x4000:0x40000])
+    broken[0x400] ^= 0xFF                       # one flipped byte
+    preset = [(0x08003800, bytes(prev_flash[0x3800:0x4000])),
+              (0x08004000, bytes(broken))]
+    r = Run(card, MENU_THEN_PICK, flash_preset=preset,
+            label="corrupt slot").go().report()
+    h = r.h
+    check("no die()", r.died is None, repr(r.died))
+    check("noticed and re-read the card", h.sd.reads > 0)
+    check("reflashed", h.programs > 0)
+    check("slot repaired", bytes(h.flash[0x4000:0x4000 + len(fw)]) == fw)
+    check("jumped to the app", h.app_entered)
+
+
+def t_no_index():
+    print("\n=== card with no INDEX.TXT ===")
+    f = Fat16(16); f.mkdir("FIRMWARE")
+    r = Run(f.finish(), MENU_THEN_PICK, label="no index").go().report()
+    check("died with a clear message", r.died is not None and "INDEX" in r.died,
+          repr(r.died))
+    check("did not jump", not r.h.app_entered)
+
+
+def t_bad_index_lines():
+    print("\n=== index with comments, CRLF, and malformed lines ===")
+    fw = make_fw(4096)
+    index = ("# a comment\r\n"
+             "\r\n"
+             "garbage with no bars\r\n"
+             "Bad | BAD.BIN | 0x00001000 | 0x100\r\n"   # out of flash: reject
+             "Good | TESTFW.BIN | 0x08023800 | 0x1C800\r\n")
+    card = card_with([("TESTFW.BIN", fw)], index)
+    r = Run(card, MENU_THEN_PICK, label="messy index").go().report()
+    h = r.h
+    check("no die()", r.died is None, repr(r.died))
+    check("jumped to the app", h.app_entered)
+    st = parse_state(h.flash)
+    check("picked the one valid entry", st["name"] == "Good", st["name"])
+    check("rejected the out-of-range line", st["set_start"] == 0x08023800,
+          hex(st["set_start"]))
+
+
+def t_oversize_image():
+    print("\n=== image too big for the slot ===")
+    # settings start at 0x08008000 leaves only 16 KB of slot; offer 32 KB
+    fw = make_fw(32768)
+    card = card_with([("BIG.BIN", fw)],
+                     "Big | BIG.BIN | 0x08008000 | 0x1000\n")
+    r = Run(card, MENU_THEN_PICK, label="oversize").go().report()
+    check("refused it", r.died is not None, repr(r.died))
+    check("did not jump", not r.h.app_entered)
+    check("left the slot blank",
+          all(b == 0xFF for b in r.h.flash[0x4000:0x5000]))
+
+
+def main():
+    h, fw = t_fresh_install()
+    t_fast_path(h.flash, fw)
+    t_corrupt_slot(h.flash, fw)
+    t_no_index()
+    t_bad_index_lines()
+    t_oversize_image()
+    print("\n================ %d passed, %d failed" % (len(PASS), len(FAIL)))
+    for f in FAIL:
+        print("   FAILED: %s" % f)
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

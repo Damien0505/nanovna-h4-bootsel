@@ -1,0 +1,441 @@
+/* NanoVNA-H4 boot selector.
+ *
+ * Firmware images live on the microSD card as .BIN files linked to run at
+ * 0x08004000 (see bootsel/tools/relink.sh). /FIRMWARE/INDEX.TXT names them and
+ * records where each one keeps its settings, because the three firmwares do not
+ * agree on that: NanoVNA-D and tinyPFA use 0x08023800, DipStick 0x0802D800.
+ *
+ * Normal boot does not touch the card: the state page records what is in the
+ * app slot, and if its CRC32 still matches we jump straight in. Only an actual
+ * change of firmware costs a reflash.
+ */
+#include "board.h"
+#include "hal.h"
+#include "lcd.h"
+#include "sd.h"
+#include "flashprog.h"
+#include "ff.h"
+
+#define STATE_MAGIC   0x53425645U   /* "EVBS" little-endian: boot-selector  */
+#define STATE_VERSION 1U
+#define MAX_ENTRIES   8
+#define NAME_LEN      20
+#define FILE_LEN      13            /* 8.3 + NUL                           */
+
+typedef struct {
+    uint32_t magic, version;
+    char     name[NAME_LEN];
+    uint32_t image_len, image_crc;
+    uint32_t set_start, set_len;
+    uint32_t crc;                   /* over everything above               */
+} state_t;
+
+typedef struct {
+    char     name[NAME_LEN];
+    char     file[FILE_LEN];
+    uint32_t set_start, set_len;
+} entry_t;
+
+/* Transient buffers in CCM so they cost no main RAM (FatFs needs that). */
+static __attribute__((section(".ccm"))) uint8_t  buf[4096];
+static __attribute__((section(".ccm"))) entry_t  entries[MAX_ENTRIES];
+static FATFS fs;
+static FIL   fil;
+
+/* ------------------------------------------------------------------ utils */
+
+static int streq(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static void strcopy(char *d, const char *s, int n) {
+    int i = 0;
+    for (; s[i] && i < n - 1; i++) d[i] = s[i];
+    d[i] = 0;
+}
+
+static uint32_t parse_u32(const char *s, const char **endp) {
+    uint32_t v = 0;
+    while (*s == ' ' || *s == '\t') s++;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+        s += 2;
+        for (;; s++) {
+            const char c = *s;
+            uint32_t d;
+            if      (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
+            else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
+            else break;
+            v = v * 16 + d;
+        }
+    } else {
+        while (*s >= '0' && *s <= '9') v = v * 10 + (uint32_t)(*s++ - '0');
+    }
+    if (endp) *endp = s;
+    return v;
+}
+
+/* --------------------------------------------------------------- UI bits */
+
+#define ROW(n) (40 + (n) * 20)
+
+static void screen(const char *title) {
+    lcd_clear(C_BLACK);
+    lcd_text(10, 8, title, C_YELLOW, C_BLACK, 2);
+    lcd_fill(0, 28, LCD_W, 1, C_GREY);
+}
+
+static void die(const char *msg) {
+    screen("BOOT SELECTOR");
+    lcd_text(10, ROW(1), msg, C_RED, C_BLACK, 2);
+    lcd_text(10, ROW(4), "BOOT0 to Vdd at power-on gives", C_GREY, C_BLACK, 1);
+    lcd_text(10, ROW(5), "the ROM DFU bootloader, which", C_GREY, C_BLACK, 1);
+    lcd_text(10, ROW(6), "cannot be erased. Reflash by USB.", C_GREY, C_BLACK, 1);
+    for (;;) { }
+}
+
+/* The jog switch: LEVER1/LEVER2 either side, PUSH to confirm. Active low. */
+#define JOG_UP()    (!GPIO_GET(GPIOA, PIN_LEVER1))
+#define JOG_DOWN()  (!GPIO_GET(GPIOA, PIN_LEVER2))
+#define JOG_PUSH()  (!GPIO_GET(GPIOA, PIN_PUSH))
+
+static bool held_at_boot(void) {
+    /* Sample for 20 ms; any of the three held means "show me the menu". */
+    for (int i = 0; i < 20; i++) {
+        if (JOG_PUSH() || JOG_UP() || JOG_DOWN()) return true;
+        delay_ms(1);
+    }
+    return false;
+}
+
+static void wait_release(void) {
+    while (JOG_PUSH() || JOG_UP() || JOG_DOWN()) delay_ms(5);
+    delay_ms(30);
+}
+
+/* ------------------------------------------------------- state page */
+
+static const state_t *live_state(void) {
+    return (const state_t *)STATE_PAGE_ADDR;
+}
+
+static bool state_valid(const state_t *s) {
+    if (s->magic != STATE_MAGIC || s->version != STATE_VERSION) return false;
+    return crc32_mem(s, sizeof(*s) - sizeof(uint32_t)) == s->crc;
+}
+
+static bool write_state(const entry_t *e, uint32_t len, uint32_t crc) {
+    state_t s = {0};
+    s.magic     = STATE_MAGIC;
+    s.version   = STATE_VERSION;
+    strcopy(s.name, e->name, NAME_LEN);
+    s.image_len = len;
+    s.image_crc = crc;
+    s.set_start = e->set_start;
+    s.set_len   = e->set_len;
+    s.crc       = crc32_mem(&s, sizeof(s) - sizeof(uint32_t));
+
+    if (flash_erase_range(STATE_PAGE_ADDR, FLASH_PAGE_SIZE)) return false;
+    return flash_program(STATE_PAGE_ADDR, &s, sizeof(s)) == FLASH_OK;
+}
+
+/* ------------------------------------------------------- jump to app */
+
+__attribute__((noreturn))
+static void jump_to_app(void) {
+    const uint32_t *v = (const uint32_t *)APP_BASE_ADDR;
+    const uint32_t msp = v[0], entry = v[1];
+
+    /* Hand over a machine that looks like it just came out of reset. The
+     * applications' __early_init calls ChibiOS stm32_clock_init, which
+     * configures HSE and the PLL from scratch and does not expect to find
+     * them already running -- the same reason tinyPFA's ROM DFU handoff
+     * winds the clock tree back to HSI before jumping. */
+    __disable_irq();
+
+    SPI1->CR1 = 0;
+    RCC->APB2RSTR |=  RCC_APB2RSTR_SPI1RST;
+    RCC->APB2RSTR &= ~RCC_APB2RSTR_SPI1RST;
+
+    GPIOA->MODER = 0xA8000000U;      /* reset values: PA13/14/15 = SWD/JTAG */
+    GPIOB->MODER = 0x00000280U;
+    GPIOA->PUPDR = 0x64000000U;
+    GPIOB->PUPDR = 0x00000100U;
+    GPIOA->AFR[0] = GPIOA->AFR[1] = 0;
+    GPIOB->AFR[0] = GPIOB->AFR[1] = 0;
+
+    RCC->APB2ENR = 0;
+    RCC->APB1ENR = 0;
+    RCC->AHBENR  = RCC_AHBENR_FLITFEN | RCC_AHBENR_SRAMEN;
+
+    RCC->CR |= RCC_CR_HSION;                     /* back to HSI, PLL off */
+    while (!(RCC->CR & RCC_CR_HSIRDY)) { }
+    RCC->CFGR &= ~RCC_CFGR_SW;
+    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) { }
+    RCC->CR &= ~(RCC_CR_PLLON | RCC_CR_HSEON);
+    while (RCC->CR & RCC_CR_PLLRDY) { }
+    RCC->CFGR  = 0;
+    RCC->CFGR2 = 0;
+    FLASH->ACR = FLASH_ACR_LATENCY_0;
+
+    DWT->CTRL &= ~DWT_CTRL_CYCCNTENA_Msk;
+
+    SCB->VTOR = APP_BASE_ADDR;
+    __DSB();
+    __ISB();
+
+    __set_MSP(msp);
+    ((void (*)(void))entry)();
+    for (;;) { }
+}
+
+/* --------------------------------------------------- index file parsing */
+
+static int read_index(void) {
+    if (f_open(&fil, "/FIRMWARE/INDEX.TXT", FA_READ) != FR_OK) return -1;
+
+    UINT got = 0;
+    if (f_read(&fil, buf, sizeof(buf) - 1, &got) != FR_OK) { f_close(&fil); return -1; }
+    f_close(&fil);
+    buf[got] = 0;
+
+    int n = 0;
+    char *p = (char *)buf;
+    while (*p && n < MAX_ENTRIES) {
+        char *line = p;
+        while (*p && *p != '\n') p++;
+        if (*p) *p++ = 0;
+
+        /* strip CR and leading space, skip blanks and comments */
+        char *e = line;
+        while (*e) e++;
+        if (e > line && e[-1] == '\r') e[-1] = 0;
+        while (*line == ' ' || *line == '\t') line++;
+        if (*line == 0 || *line == '#') continue;
+
+        /* name | file | set_start | set_len */
+        char *f1 = line;
+        char *bar = f1; while (*bar && *bar != '|') bar++;
+        if (!*bar) continue;
+        *bar = 0;
+        char *f2 = bar + 1;
+        bar = f2; while (*bar && *bar != '|') bar++;
+        if (!*bar) continue;
+        *bar = 0;
+        const char *rest = bar + 1;
+
+        /* trim trailing blanks on the two text fields */
+        for (char *t = f1; *t; t++) if (*t == ' ' || *t == '\t') { *t = 0; break; }
+        while (*f2 == ' ' || *f2 == '\t') f2++;
+        for (char *t = f2; *t; t++) if (*t == ' ' || *t == '\t') { *t = 0; break; }
+
+        entries[n].set_start = parse_u32(rest, &rest);
+        while (*rest == ' ' || *rest == '\t' || *rest == '|') rest++;
+        entries[n].set_len = parse_u32(rest, 0);
+        if (entries[n].set_start < APP_BASE_ADDR ||
+            entries[n].set_start + entries[n].set_len > FLASH_END_ADDR)
+            continue;                        /* refuse to trust a bad line */
+        strcopy(entries[n].name, f1, NAME_LEN);
+        strcopy(entries[n].file, f2, FILE_LEN);
+        n++;
+    }
+    return n;
+}
+
+/* ------------------------------------------- settings save and restore */
+
+static void path_for(char *out, const char *name, const char *ext) {
+    char *p = out;
+    for (const char *s = "/FIRMWARE/"; *s; s++) *p++ = *s;
+    int i = 0;
+    for (; name[i] && i < 8; i++) {
+        char c = name[i];
+        if (c == ' ' || c == '/' || c == '\\' || c == '.') c = '_';
+        *p++ = c;
+    }
+    for (const char *s = ext; *s; s++) *p++ = *s;
+    *p = 0;
+}
+
+static bool save_settings(const state_t *s) {
+    if (!s->set_len) return true;
+    char path[32];
+    path_for(path, s->name, ".SET");
+    if (f_open(&fil, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
+
+    bool ok = true;
+    for (uint32_t off = 0; off < s->set_len && ok; off += sizeof(buf)) {
+        uint32_t n = s->set_len - off;
+        if (n > sizeof(buf)) n = sizeof(buf);
+        const uint8_t *src = (const uint8_t *)(s->set_start + off);
+        for (uint32_t i = 0; i < n; i++) buf[i] = src[i];
+        UINT wrote = 0;
+        ok = (f_write(&fil, buf, n, &wrote) == FR_OK) && wrote == n;
+    }
+    f_close(&fil);
+    return ok;
+}
+
+static bool restore_settings(const entry_t *e) {
+    if (!e->set_len) return true;
+    char path[32];
+    path_for(path, e->name, ".SET");
+    if (f_open(&fil, path, FA_READ) != FR_OK) return true;   /* none yet: fine */
+
+    bool ok = true;
+    for (uint32_t off = 0; off < e->set_len && ok; off += sizeof(buf)) {
+        uint32_t n = e->set_len - off;
+        if (n > sizeof(buf)) n = sizeof(buf);
+        UINT got = 0;
+        if (f_read(&fil, buf, n, &got) != FR_OK || got == 0) break;
+
+        /* The region was just erased, so a chunk that is all 0xFF is already
+         * correct. Most of a cal area is blank, and skipping it is the
+         * difference between ~5 s and well under one. */
+        bool blank = true;
+        for (UINT i = 0; i < got; i++) if (buf[i] != 0xFF) { blank = false; break; }
+        if (!blank) ok = flash_program(e->set_start + off, buf, got) == FLASH_OK;
+        if (got < n) break;
+    }
+    f_close(&fil);
+    return ok;
+}
+
+/* ------------------------------------------------------------- flashing */
+
+static bool flash_image(const entry_t *e, uint32_t *out_len, uint32_t *out_crc) {
+    /* path_for() exists for the .SET names, which must be squeezed into 8.3;
+     * the image file name came from the index already complete. */
+    char path[32], *p = path;
+    for (const char *s = "/FIRMWARE/"; *s; s++) *p++ = *s;
+    for (const char *s = e->file; *s; s++) *p++ = *s;
+    *p = 0;
+    if (f_open(&fil, path, FA_READ) != FR_OK) return false;
+
+    const uint32_t len = (uint32_t)f_size(&fil);
+    if (len == 0 || APP_BASE_ADDR + len > e->set_start) { f_close(&fil); return false; }
+
+    screen("WRITING FIRMWARE");
+    lcd_printf(10, ROW(1), C_WHITE, C_BLACK, 2, "%s", e->name);
+    lcd_printf(10, ROW(2), C_GREY,  C_BLACK, 1, "%u bytes from %s", len, e->file);
+
+    /* Erase everything above the loader. Leftover code from a larger previous
+     * firmware would otherwise sit where the next one keeps its settings. */
+    lcd_text(10, ROW(4), "erasing", C_GREY, C_BLACK, 1);
+    if (flash_erase_range(APP_BASE_ADDR, FLASH_END_ADDR - APP_BASE_ADDR)) {
+        f_close(&fil);
+        return false;
+    }
+
+    uint32_t crc = 0xFFFFFFFFU, done = 0;
+    bool ok = true;
+    lcd_text(10, ROW(4), "writing", C_GREY, C_BLACK, 1);
+    while (done < len && ok) {
+        UINT got = 0;
+        if (f_read(&fil, buf, sizeof(buf), &got) != FR_OK || got == 0) { ok = false; break; }
+        ok = flash_program(APP_BASE_ADDR + done, buf, got) == FLASH_OK;
+        crc = crc32_update(crc, buf, got);
+        done += got;
+        lcd_progress(10, ROW(6), 300, 14, (int)(done * 100 / len), C_GREEN, C_BLACK);
+    }
+    f_close(&fil);
+    if (!ok) return false;
+
+    *out_len = len;
+    *out_crc = crc ^ 0xFFFFFFFFU;
+
+    /* Read the slot back and compare: programming reported success per
+     * half-word, but this also catches a bad read off the card. */
+    if (crc32_mem((const void *)APP_BASE_ADDR, len) != *out_crc) return false;
+    return true;
+}
+
+/* ---------------------------------------------------------------- menu */
+
+static int menu(int count, const char *live_name) {
+    int sel = 0;
+    for (int i = 0; i < count; i++)
+        if (streq(entries[i].name, live_name)) sel = i;
+
+    int shown = -1;
+    for (;;) {
+        if (shown != sel) {
+            screen("SELECT FIRMWARE");
+            for (int i = 0; i < count; i++) {
+                const bool cur = (i == sel);
+                lcd_printf(16, ROW(1 + i), cur ? C_BLACK : C_WHITE,
+                           cur ? C_GREEN : C_BLACK, 2, " %s%s ",
+                           entries[i].name,
+                           streq(entries[i].name, live_name) ? " *" : "");
+            }
+            lcd_text(10, ROW(2 + count) + 10,
+                     "jog to move, press to boot.  * = already installed",
+                     C_GREY, C_BLACK, 1);
+            shown = sel;
+        }
+        if (JOG_UP())   { if (sel > 0) sel--;           wait_release(); }
+        if (JOG_DOWN()) { if (sel < count - 1) sel++;   wait_release(); }
+        if (JOG_PUSH()) { wait_release(); return sel; }
+        delay_ms(10);
+    }
+}
+
+/* ---------------------------------------------------------------- main */
+
+void loader_main(void) {
+    clock_init();
+    gpio_init();
+    spi_init();
+
+    const state_t *st = live_state();
+    const bool have_state = state_valid(st);
+    const bool forced = held_at_boot();
+
+    /* Fast path: a known-good slot and nobody asking for the menu. */
+    if (have_state && !forced &&
+        crc32_mem((const void *)APP_BASE_ADDR, st->image_len) == st->image_crc) {
+        jump_to_app();
+    }
+
+    lcd_init();
+    screen("BOOT SELECTOR");
+    lcd_text(10, ROW(1), "reading card", C_WHITE, C_BLACK, 2);
+
+    if (!sd_init())                       die("no SD card");
+    if (f_mount(&fs, "", 1) != FR_OK)     die("card not readable");
+    const int n = read_index();
+    if (n <= 0)                           die("no /FIRMWARE/INDEX.TXT");
+
+    char live[NAME_LEN];
+    strcopy(live, have_state ? st->name : "", NAME_LEN);
+
+    const int sel = menu(n, live);
+    const entry_t *e = &entries[sel];
+
+    /* Chose what is already installed and it verifies: just boot it. */
+    if (have_state && streq(e->name, live) &&
+        crc32_mem((const void *)APP_BASE_ADDR, st->image_len) == st->image_crc) {
+        jump_to_app();
+    }
+
+    if (have_state) {
+        screen("SAVING SETTINGS");
+        lcd_printf(10, ROW(1), C_WHITE, C_BLACK, 2, "%s", st->name);
+        if (!save_settings(st)) die("could not save settings");
+    }
+
+    uint32_t len = 0, crc = 0;
+    if (!flash_image(e, &len, &crc)) die("firmware write failed");
+
+    screen("RESTORING SETTINGS");
+    lcd_printf(10, ROW(1), C_WHITE, C_BLACK, 2, "%s", e->name);
+    if (!restore_settings(e)) die("could not restore settings");
+
+    if (!write_state(e, len, crc)) die("could not write state page");
+
+    screen("STARTING");
+    lcd_printf(10, ROW(1), C_GREEN, C_BLACK, 2, "%s", e->name);
+    delay_ms(400);
+    jump_to_app();
+}
