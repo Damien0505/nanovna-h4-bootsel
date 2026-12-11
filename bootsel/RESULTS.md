@@ -115,3 +115,51 @@ assembling into 16 KB: `flash_erase_pages()` / `flash_program_half_word_buffer()
 `ui.c`'s existing `__SD_CARD_DUMP_FIRMWARE__` ("DUMP FIRMWARE") already writes a
 flash image out to the card, which is the inverse operation and a working model
 for the SD side.
+
+---
+
+# Emulation results
+
+Date: 2026-12-11. The real `bootsel.bin` run on the partial STM32F303 emulator
+in `bootsel/sim` (Unicorn + hand-written peripheral models).
+**31 checks, 0 failures.** Still never run on hardware.
+
+| Case | What it proves |
+|---|---|
+| fresh install onto a blank slot | erases 241 pages (the whole app region, not just the image), writes the image byte for byte, writes a valid state page with the right name, length, CRC32 and settings range, sets VTOR and jumps to `0x08004100` |
+| warm boot, nothing held | jumps with **0** card reads, 0 erases, 0 programs and the panel never lit -- the fast path really is free |
+| warm boot, one byte flipped in the slot | CRC mismatch detected, card re-read, slot reflashed and repaired, then booted |
+| card with no `INDEX.TXT` | stops with `no /FIRMWARE/INDEX.TXT` on screen, does not jump |
+| index with comments, CRLF and malformed lines | skips them, rejects a line whose settings range falls outside flash, picks the one valid entry |
+| image too big for the slot | refused before erasing; slot left blank |
+
+The corrupt-slot case also exercised the settings path: 232 sector writes, i.e.
+the outgoing firmware's calibration area being saved to the card before the
+slot was overwritten.
+
+## Two bugs found -- both in the emulator, not the loader
+
+Worth recording, because this is the failure mode to expect from hand-written
+peripheral models: the model is guilty until proven otherwise.
+
+1. **`spi_drain()` hung.** The model reported `SPI_SR_RXNE` permanently set, so
+   the FIFO-drain loop could never exit. On silicon `RXNE` is transfer-driven.
+2. **`jump_to_app()` hung waiting for the PLL to stop.** The model let the
+   read-only `HSIRDY`/`HSERDY`/`PLLRDY` bits be *written*. A read-modify-write
+   of `RCC->CR` reads them back as set, so storing them latched "ready" forever
+   and `while (RCC->CR & RCC_CR_PLLRDY)` never cleared. Masking those bits on
+   write fixed it.
+
+Fixing (2) and moving the SPI case to the front of the MMIO dispatch took the
+first test case from 219 s to 17 s.
+
+## What this does and does not establish
+
+Covered: the flash state machine, erase-before-write, the index parser against
+malformed input, CRC verification and recovery, the settings save/restore path,
+FatFs over a real FAT16 image through an SPI-mode SD card, the ST7796S command
+stream, and the clock-tree teardown before the jump.
+
+Not covered: SD card timing and real-card quirks, display panel behaviour,
+contention on the shared SPI bus under DMA, power-loss mid-write, and whether
+a relinked firmware actually runs once jumped into. Those need the hardware.

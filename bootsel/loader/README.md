@@ -77,5 +77,5 @@ make size       # footprint against the 14 KB budget
 
 ## Status
 
-Builds and fits. Exercised in the emulator (`../sim/`) -- never yet run on
+Builds and fits. 31 emulator checks pass (`../sim/`) -- never yet run on
 hardware.
