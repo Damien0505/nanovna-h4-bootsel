@@ -43,6 +43,7 @@ keeps its own calibrations.
 
 ```
 bootsel/loader/     the boot selector itself: bare metal, no ChibiOS, 10,788 B
+bootsel/trampoline/ 44 bytes, for the first hardware test only
 bootsel/sim/        a partial STM32F303 emulator that runs the real binary
 bootsel/tools/      relink.sh, verify.py, buildtest.sh
 ```
@@ -88,6 +89,120 @@ pip install unicorn
 
 `rm -rf work-$n/build` matters: `cp -r` gives every file the same mtime, so make
 reports success without rebuilding and you silently verify the old binary.
+
+## First steps on real hardware
+
+Nothing here has run on a device yet. Work up in stages so that when something
+breaks you know which part broke, and verify the escape hatch **before** you
+need it.
+
+### The escape hatch
+
+Jumpering **BOOT0 to Vdd** at power-on starts the STM32 ROM DFU bootloader,
+which lives in system memory and cannot be erased. That is the recovery path
+for every stage below, including a completely blank or garbage flash. Find the
+pads and confirm the device enumerates that way *before* writing anything.
+You also need `dfu-util` (or STM32CubeProgrammer); the DFU device is
+`0483:df11`.
+
+### Stage 0 -- back up the stock flash, and check the part
+
+```bash
+dfu-util -a 0 -s 0x08000000:262144 -U stock-h4-backup.bin
+```
+
+Keep that file. It is a byte-for-byte return to how the device shipped,
+calibration included.
+
+While you are in DFU, **check the NVM size reported in the target
+information**. The STM32F303CC comes in 128 KB and 256 KB variants off the same
+silicon, and ST only guarantees the first 128 KB on the cheaper one. Every H4
+build, stock included, uses the full 256 KB, so a 128 KB part would be a
+surprise -- but confirm it rather than assume, because the whole flash map here
+depends on it.
+
+### Stage 1 -- does a relinked firmware run at all?
+
+This is the cheapest test and it isolates the one assumption everything rests
+on, with none of the loader involved.
+
+A relinked firmware **cannot** be flashed on its own: with `0x08000000` erased,
+the core fetches `0xFFFFFFFF` as its reset vector and faults before any of your
+code runs. So pair it with `bootsel/trampoline/`, 44 bytes that set `VTOR`,
+load the application's stack pointer and branch -- nothing you have to trust.
+
+```bash
+(cd bootsel/trampoline && make)
+dfu-util -a 0 -s 0x08000000 -D bootsel/trampoline/trampoline.bin
+dfu-util -a 0 -s 0x08004000:leave -D work-nanovna-d/build/H4.bin
+```
+
+**Expected:** NanoVNA-D comes up and behaves exactly as normal. Touch, sweep
+and the menus should all work.
+
+If it does, the relink is sound and the loader is the only thing still in
+question. If it does not, stop -- no amount of loader work will help, and the
+problem is in the relink or in `jump_to_app`'s assumptions about handing over a
+reset-like machine.
+
+Do not leave the trampoline installed: it cannot select anything and cannot
+recover.
+
+### Stage 2 -- the loader, with one firmware
+
+Set up the card as in [bootsel/CARD-LAYOUT.md](bootsel/CARD-LAYOUT.md) with
+`INDEX.TXT` and one `.BIN`, then:
+
+```bash
+(cd bootsel/loader && make)
+dfu-util -a 0 -s 0x08000000 -D bootsel/loader/build/bootsel.bin
+dfu-util -a 0 -s 0x08004000:leave -D work-nanovna-d/build/H4.bin
+```
+
+Writing the application yourself the first time means the loader's fast path is
+what gets tested, before its flashing path. Check in this order:
+
+1. **Power on with nothing held.** It should boot straight into NanoVNA-D with
+   no visible delay and without lighting a menu. (The state page is blank at
+   this point, so in fact it will fall through to the menu -- see it, press to
+   boot, then power-cycle again and *that* is the fast path.)
+2. **Hold the jog switch at power-on.** The menu should appear and list the one
+   entry, marked `*` once installed.
+3. **Pull the card and power on.** It should still boot the installed firmware
+   without touching the card at all.
+
+### Stage 3 -- all three, and switching
+
+Add `TINYPFA.BIN` and `DIPSTICK.BIN` with their own `INDEX.TXT` lines (note
+DipStick keeps its settings at a different address -- the values are in
+CARD-LAYOUT.md), and exercise the part that actually matters:
+
+- Switch firmware and time it. Expect roughly 5-7 seconds.
+- **Calibrate NanoVNA-D, switch to DipStick, switch back.** The calibration
+  must survive. This is the feature most likely to be subtly wrong, because
+  the three firmwares disagree about where settings live and the loader is
+  moving those regions to and from the card.
+- Switch to tinyPFA and **set its synth option to MS, not SI**, if your board
+  is an MS variant (the label on the back is the authority).
+- Power-cycle a few times on each to confirm the fast path stays fast and the
+  state page survives.
+
+### Things most likely to bite, in order
+
+1. **SD card compatibility.** The emulated card is an idealised SDHC. Real
+   cards vary in SPI mode; the stock firmware wants a slow card and up to
+   32 GB. If the loader cannot see the card, try a different one before
+   suspecting the code.
+2. **Shared SPI bus.** The LCD and the card are on the same bus. The loader
+   drives chip select itself and drains the FIFO between devices, but this is
+   the area with the least emulated fidelity.
+3. **Power loss mid-write.** Should leave an invalid slot that the CRC catches,
+   dropping you back to the menu. Worth deliberately testing once, with the
+   backup from Stage 0 to hand.
+4. **A firmware that does not survive the handover.** `jump_to_app()` winds the
+   clock tree back to HSI with the PLL off because ChibiOS's `stm32_clock_init`
+   expects a reset-like machine. If one firmware boots and another hangs,
+   that handover is the first place to look.
 
 ## Licence
 
