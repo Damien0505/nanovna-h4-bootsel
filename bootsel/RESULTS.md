@@ -163,3 +163,29 @@ stream, and the clock-tree teardown before the jump.
 Not covered: SD card timing and real-card quirks, display panel behaviour,
 contention on the shared SPI bus under DMA, power-loss mid-write, and whether
 a relinked firmware actually runs once jumped into. Those need the hardware.
+
+## End to end with the real images
+
+`bootsel/sim/test_realcard.py` takes a card built by `tools/add-firmware.sh`
+and boots it, using the actual relinked firmwares rather than small stand-ins.
+
+Card: `NANOVNAD.BIN` 90,200 B, `TINYPFA.BIN` 96,612 B, `DIPSTICK.BIN` 144,336 B,
+plus the generated `INDEX.TXT`. Selecting DipStick, the largest:
+
+```
+result      : jumped to app at 0x080041A0
+flash erases: 241 pages   programs: 72,192 halfwords   PGERR: 0
+sd          : 291 sector reads
+chose       : DipStick
+slot == file: True          crc matches file: True
+settings    : 0x0802D800 +0x12800
+PASS
+```
+
+`0x080041A0` is DipStick's own reset handler, so the emulator executed the
+real relinked firmware's first instructions rather than a stub. 72,192
+half-word programs is the full 141 KB image written and read back clean.
+
+What this still does not establish is that DipStick *runs* past those first
+instructions: the emulator has no si5351, no codec and no interrupts, so the
+application initialises into nothing. Only hardware answers that.
