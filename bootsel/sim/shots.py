@@ -15,10 +15,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOADER = os.path.join(HERE, "..", "loader", "build", "bootsel.bin")
 ELF = os.path.join(HERE, "..", "loader", "build", "bootsel.elf")
 
-INDEX = ("# name      | file         | settings start | settings length\n"
-         "NanoVNA-D   | NANOVNAD.BIN | 0x08023800 | 0x1C800\n"
-         "tinyPFA     | TINYPFA.BIN  | 0x08023800 | 0x1C800\n"
-         "DipStick    | DIPSTICK.BIN | 0x0802D800 | 0x12800\n")
+INDEX = ("# name     | file         | settings start | length  | version\n"
+         "NanoVNA-D  | NANOVNAD.BIN | 0x08023800 | 0x1C800 | 1.2.52\n"
+         "tinyPFA    | TINYPFA.BIN  | 0x08023800 | 0x1C800 | DMTD-0729\n"
+         "DipStick   | DIPSTICK.BIN | 0x0802D800 | 0x12800 | DT-1.09\n")
 
 
 def fw(size, tag):
@@ -96,4 +96,7 @@ print("%-26s %s" % ("screen-error.png", os.path.join(HERE, "screen-error.png")))
 h1 = shoot("screen-_tmp.png", jog((0, 4, {"push"}), (40, 70, {"push"})), 600_000_000)
 preset = [(0x08003800, bytes(h1.flash[0x3800:0x40000]))]
 shoot("screen-menu-installed.png", jog((0, 4, {"push"})), 200_000_000, preset=preset)
+# and with the installed entry NOT selected, so the yellow bar is obvious
+shoot("screen-menu-installed-other.png",
+      jog((0, 4, {"push"}), (40, 48, {"down"})), 300_000_000, preset=preset)
 os.remove(os.path.join(HERE, "screen-_tmp.png"))

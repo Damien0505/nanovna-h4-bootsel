@@ -26,10 +26,10 @@ One firmware per line. Blank lines and lines starting with `#` are ignored.
 Fields are separated by `|`:
 
 ```
-# name | file | settings start | settings length
-NanoVNA-D | NANOVNAD.BIN | 0x08023800 | 0x1C800
-tinyPFA   | TINYPFA.BIN  | 0x08023800 | 0x1C800
-DipStick  | DIPSTICK.BIN | 0x0802D800 | 0x12800
+# name | file | settings start | settings length | version
+NanoVNA-D | NANOVNAD.BIN | 0x08023800 | 0x1C800 | 1.2.52
+tinyPFA   | TINYPFA.BIN  | 0x08023800 | 0x1C800 | DMTD-0729
+DipStick  | DIPSTICK.BIN | 0x0802D800 | 0x12800 | DT-1.09
 ```
 
 - **name** -- shown in the menu, up to 19 characters. Its first 8 characters,
@@ -40,6 +40,26 @@ DipStick  | DIPSTICK.BIN | 0x0802D800 | 0x12800
   overwriting the slot and restores it when that firmware comes back, which is
   what lets each firmware keep its own calibrations. A line whose range falls
   outside `0x08004000`-`0x08040000` is rejected.
+
+- **version** -- optional, up to 11 characters, shown greyed on the right of
+  the menu row. Omit the field and the row simply has no version.
+
+### Why the version is declared and not read out of the image
+
+Every one of these firmwares does embed a `"Version: "` string, so the loader
+could in principle read it rather than trust the index. It does not, for three
+measured reasons:
+
+- **tinyPFA has none.** Its `#define VERSION` is commented out, so the binary
+  literally contains `Version:  [p:401, ...`.
+- **DipStick reports the wrong one.** It says `1.2.52`, the NanoVNA-D base
+  version it is forked from, not its own DT-1.09.
+- **It would be slow.** The string sits 62-84% of the way into each image, so
+  the loader would have to read most of 90-144 KB per entry -- around 330 KB
+  off the card -- before it could draw the menu.
+
+So this field is a label you maintain, and it can drift from the image if you
+update one and not the other. Keeping them in step is on you.
 
 Up to 8 entries. The values above are correct for the current releases; if you
 change `SAVEAREA_MAX` or `SAVE_PROP_CONFIG_SIZE` in a firmware, recompute

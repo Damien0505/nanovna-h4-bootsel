@@ -35,10 +35,11 @@ Not mockups -- these are the emulated ST7796S framebuffer, rendered from the
 real `bootsel.bin` running in `bootsel/sim`. Regenerate with
 `cd bootsel/sim && python shots.py`.
 
-Hold the jog switch at power-on and you get the menu. The entry currently in
-the slot is tagged, and picking it boots straight away with no reflash:
+Hold the jog switch at power-on and you get the menu. Versions come from the
+fifth field of `INDEX.TXT`; the yellow bar marks what is already in the slot,
+and picking that one boots straight away with no reflash:
 
-![Boot menu](bootsel/sim/screen-menu-installed.png)
+![Boot menu](bootsel/sim/screen-menu-installed-other.png)
 
 Jog to move the highlight; press to boot:
 

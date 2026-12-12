@@ -30,10 +30,13 @@ typedef struct {
     uint32_t crc;                   /* over everything above               */
 } state_t;
 
+#define VER_LEN 12
+
 typedef struct {
     char     name[NAME_LEN];
     char     file[FILE_LEN];
     uint32_t set_start, set_len;
+    char     version[VER_LEN];   /* optional 5th index field; "" if absent */
 } entry_t;
 
 /* Transient buffers in CCM so they cost no main RAM (FatFs needs that). */
@@ -47,6 +50,12 @@ static FIL   fil;
 static int streq(const char *a, const char *b) {
     while (*a && *a == *b) { a++; b++; }
     return *a == *b;
+}
+
+static int slen(const char *s) {
+    int n = 0;
+    while (s[n]) n++;
+    return n;
 }
 
 static void strcopy(char *d, const char *s, int n) {
@@ -255,7 +264,27 @@ static int read_index(void) {
 
         entries[n].set_start = parse_u32(rest, &rest);
         while (*rest == ' ' || *rest == '\t' || *rest == '|') rest++;
-        entries[n].set_len = parse_u32(rest, 0);
+        entries[n].set_len = parse_u32(rest, &rest);
+
+        /* Optional 5th field: a version label. It is declared here rather
+         * than read out of the image because scanning the .BIN is both slow
+         * (the string sits 62-84% in, so most of 90-144 KB must be read
+         * before the menu can draw) and wrong for two of the three: tinyPFA
+         * builds with VERSION undefined, and DipStick reports the NanoVNA-D
+         * base version rather than its own. */
+        entries[n].version[0] = 0;
+        while (*rest == ' ' || *rest == '\t') rest++;
+        if (*rest == '|') {
+            rest++;
+            while (*rest == ' ' || *rest == '\t') rest++;
+            int vi = 0;
+            while (rest[vi] && rest[vi] != ' ' && rest[vi] != '\t'
+                   && rest[vi] != '\r' && vi < VER_LEN - 1) {
+                entries[n].version[vi] = rest[vi];
+                vi++;
+            }
+            entries[n].version[vi] = 0;
+        }
         if (entries[n].set_start < APP_BASE_ADDR ||
             entries[n].set_start + entries[n].set_len > FLASH_END_ADDR)
             continue;                        /* refuse to trust a bad line */
@@ -396,12 +425,25 @@ static int menu(int count, const char *live_name) {
                 /* Fill the whole row first so the highlight is a bar across
                  * the screen rather than a box crimped around the text. */
                 lcd_fill(MARGIN - 6, y - 5, LCD_W - 2 * (MARGIN - 6), h, bg);
-                lcd_text(MARGIN + 6, y, entries[i].name,
+                lcd_text(MARGIN + 10, y, entries[i].name,
                          cur ? C_BLACK : C_WHITE, bg, sc);
+                /* Version right-aligned, so names of different lengths do
+                 * not push it around. */
+                if (entries[i].version[0]) {
+                    const int w = slen(entries[i].version) * GLYPH_W * 2;
+                    lcd_text(LCD_W - MARGIN - 10 - w, y + (sc > 2 ? 4 : 0),
+                             entries[i].version,
+                             cur ? C_BLACK : C_GREY, bg, 2);
+                }
+                /* The right-hand side is taken, so "installed" is an accent
+                 * bar down the left edge instead of a word. */
+                /* Always yellow: on the green highlight a black bar is
+                 * invisible, and the legend promises yellow. */
                 if (live)
-                    lcd_text(LCD_W - MARGIN - 8 - 6 * 2 * 9, y, "INSTALLED",
-                             cur ? C_BLACK : C_GREEN, bg, 2);
+                    lcd_fill(MARGIN - 6, y - 5, 6, h, C_YELLOW);
             }
+            lcd_text(MARGIN, FOOTER_Y - 26, "yellow bar = already installed",
+                     C_YELLOW, C_BLACK, 2);
             footer("jog to move, press to boot");
             shown = sel;
         }
