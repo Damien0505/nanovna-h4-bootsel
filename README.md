@@ -29,6 +29,20 @@ the jog switch brings up a menu. Changing firmware takes about 5-7 seconds and
 carries that firmware's calibration data to and from the card, so each one
 keeps its own calibrations.
 
+## Adding a firmware
+
+```bash
+export PATH="$PWD/toolchain/bin:$PATH"
+bash bootsel/tools/add-firmware.sh https://github.com/DiSlord/NanoVNA-D.git \
+     --name NanoVNA-D --card /d
+```
+
+Clone or copy, relink to `0x08004000`, build, compute the settings region,
+verify the result and write it to the card with its `INDEX.TXT` line. Only
+works on F303 forks of NanoVNA-D, and only from source -- absolute addresses
+are fixed at link time, so a prebuilt `.bin` cannot be moved.
+See [bootsel/CARD-LAYOUT.md](bootsel/CARD-LAYOUT.md).
+
 ## What it looks like
 
 Not mockups -- these are the emulated ST7796S framebuffer, rendered from the
@@ -74,7 +88,7 @@ its state page and jumps without lighting the panel at all.
 bootsel/loader/     the boot selector itself: bare metal, no ChibiOS, 10,788 B
 bootsel/trampoline/ 44 bytes, for the first hardware test only
 bootsel/sim/        a partial STM32F303 emulator that runs the real binary
-bootsel/tools/      relink.sh, verify.py, buildtest.sh
+bootsel/tools/      add-firmware.sh, relink.sh, fwinfo.py, verify.py
 ```
 
 The upstream firmware sources, the relinked working copies and the Arm

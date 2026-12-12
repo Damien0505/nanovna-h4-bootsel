@@ -20,6 +20,44 @@ image linked at `0x08000000` will not run from the slot and the loader cannot
 tell the difference by looking -- it checks the length and the CRC32, not the
 link address.
 
+## Adding a firmware: one command
+
+`tools/add-firmware.sh` does the whole job -- clone or copy, relink, build,
+work out the settings region, verify the result and write the card:
+
+```bash
+export PATH="<repo>/toolchain/bin:$PATH"
+
+# from a git URL
+bash bootsel/tools/add-firmware.sh https://github.com/DiSlord/NanoVNA-D.git \
+     --name NanoVNA-D --card /d
+
+# from a tree you already have
+bash bootsel/tools/add-firmware.sh ../some-fork --name MyFork --card /d
+```
+
+It prints the `INDEX.TXT` line and, with `--card`, copies the image and
+updates the index in place -- replacing the line for that name if it is
+already there rather than adding a second one.
+
+Options: `--branch`, `--name`, `--file`, `--version`, `--out`, `--card`,
+`--base`, `--keep`. Run it with no arguments for the list.
+
+**It only works on F303 forks of NanoVNA-D** -- it checks for `hardware.h`,
+`NANOVNA_STM32_F303/STM32F303xC.ld` and `board.c` and refuses otherwise.
+NanoVNA-F and the NanoVNA2 firmwares are different hardware and different
+build systems.
+
+**There is no way to do this to a prebuilt `.bin`.** A firmware's absolute
+addresses are fixed when it is linked, so moving it off `0x08000000` means
+rebuilding from source. That is the whole reason this project needs the
+firmwares to be open source.
+
+Before it writes anything, the script checks the built image: that the initial
+stack pointer lands in RAM, that the reset vector is inside the app slot (so
+the relink actually took), and that the image does not overrun its own
+settings region. Any of those failing stops it.
+
 ## INDEX.TXT
 
 One firmware per line. Blank lines and lines starting with `#` are ignored.
