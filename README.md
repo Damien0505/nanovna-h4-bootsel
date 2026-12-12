@@ -29,6 +29,34 @@ the jog switch brings up a menu. Changing firmware takes about 5-7 seconds and
 carries that firmware's calibration data to and from the card, so each one
 keeps its own calibrations.
 
+## What it looks like
+
+Not mockups -- these are the emulated ST7796S framebuffer, rendered from the
+real `bootsel.bin` running in `bootsel/sim`. Regenerate with
+`cd bootsel/sim && python shots.py`.
+
+Hold the jog switch at power-on and you get the menu. The entry currently in
+the slot is tagged, and picking it boots straight away with no reflash:
+
+![Boot menu](bootsel/sim/screen-menu-installed.png)
+
+Jog to move the highlight; press to boot:
+
+![Boot menu, third entry selected](bootsel/sim/screen-menu-dipstick.png)
+
+Switching firmware erases the app region, writes the chosen image from the
+card and restores that firmware's calibration. About 5-7 seconds:
+
+![Writing firmware](bootsel/sim/screen-writing.png)
+
+Anything that goes wrong stops here rather than half-booting, and says where
+the escape hatch is:
+
+![Error screen](bootsel/sim/screen-error.png)
+
+A normal power-on shows none of this: the loader CRC-checks the slot against
+its state page and jumps without lighting the panel at all.
+
 ## Documentation
 
 | Document | What |

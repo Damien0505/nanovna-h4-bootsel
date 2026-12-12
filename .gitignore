@@ -24,7 +24,7 @@ bootsel/artifacts/
 *.su
 
 # Emulator output
-bootsel/sim/screen*.png
+bootsel/sim/screen-_tmp.png   # scratch frame from shots.py
 __pycache__/
 *.pyc
 

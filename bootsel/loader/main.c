@@ -78,20 +78,43 @@ static uint32_t parse_u32(const char *s, const char **endp) {
 
 /* --------------------------------------------------------------- UI bits */
 
-#define ROW(n) (40 + (n) * 20)
+/* Layout for the 480x320 panel. The first cut put everything in the top-left
+ * third and left half the screen empty, which looks unfinished on a 4" display
+ * held in the hand. Text is big enough to read at arm's length. */
+#define MARGIN      14
+#define TITLE_Y     14
+#define TITLE_SCALE 3
+#define RULE_Y      52
+#define BODY_Y      78
+#define FOOTER_Y    296
+
+/* Menu rows: three entries get the big treatment, more and it has to shrink
+ * to fit 320 px. */
+#define ROW_SCALE(n)  ((n) <= 4 ? 3 : 2)
+#define ROW_PITCH(n)  ((n) <= 4 ? 48 : 30)
+#define ROW_H(n)      ((n) <= 4 ? 38 : 24)
+#define ROW_Y(n, i)   (BODY_Y + (i) * ROW_PITCH(n))
 
 static void screen(const char *title) {
     lcd_clear(C_BLACK);
-    lcd_text(10, 8, title, C_YELLOW, C_BLACK, 2);
-    lcd_fill(0, 28, LCD_W, 1, C_GREY);
+    lcd_text(MARGIN, TITLE_Y, title, C_YELLOW, C_BLACK, TITLE_SCALE);
+    lcd_fill(0, RULE_Y, LCD_W, 2, C_GREY);
+}
+
+static void footer(const char *s) {
+    lcd_text(MARGIN, FOOTER_Y, s, C_GREY, C_BLACK, 2);
 }
 
 static void die(const char *msg) {
     screen("BOOT SELECTOR");
-    lcd_text(10, ROW(1), msg, C_RED, C_BLACK, 2);
-    lcd_text(10, ROW(4), "BOOT0 to Vdd at power-on gives", C_GREY, C_BLACK, 1);
-    lcd_text(10, ROW(5), "the ROM DFU bootloader, which", C_GREY, C_BLACK, 1);
-    lcd_text(10, ROW(6), "cannot be erased. Reflash by USB.", C_GREY, C_BLACK, 1);
+    lcd_text(MARGIN, BODY_Y, msg, C_RED, C_BLACK, 3);
+    lcd_text(MARGIN, BODY_Y + 70,
+             "BOOT0 to Vdd at power-on reaches the", C_WHITE, C_BLACK, 2);
+    lcd_text(MARGIN, BODY_Y + 94,
+             "ROM DFU bootloader. It cannot be",     C_WHITE, C_BLACK, 2);
+    lcd_text(MARGIN, BODY_Y + 118,
+             "erased: a USB reflash always works.",  C_WHITE, C_BLACK, 2);
+    footer("halted");
     for (;;) { }
 }
 
@@ -317,12 +340,13 @@ static bool flash_image(const entry_t *e, uint32_t *out_len, uint32_t *out_crc) 
     if (len == 0 || APP_BASE_ADDR + len > e->set_start) { f_close(&fil); return false; }
 
     screen("WRITING FIRMWARE");
-    lcd_printf(10, ROW(1), C_WHITE, C_BLACK, 2, "%s", e->name);
-    lcd_printf(10, ROW(2), C_GREY,  C_BLACK, 1, "%u bytes from %s", len, e->file);
+    lcd_text(MARGIN, BODY_Y, e->name, C_WHITE, C_BLACK, 3);
+    lcd_printf(MARGIN, BODY_Y + 40, C_GREY, C_BLACK, 2,
+               "%u bytes from %s", len, e->file);
 
     /* Erase everything above the loader. Leftover code from a larger previous
      * firmware would otherwise sit where the next one keeps its settings. */
-    lcd_text(10, ROW(4), "erasing", C_GREY, C_BLACK, 1);
+    lcd_text(MARGIN, BODY_Y + 80, "erasing ", C_YELLOW, C_BLACK, 2);
     if (flash_erase_range(APP_BASE_ADDR, FLASH_END_ADDR - APP_BASE_ADDR)) {
         f_close(&fil);
         return false;
@@ -330,14 +354,15 @@ static bool flash_image(const entry_t *e, uint32_t *out_len, uint32_t *out_crc) 
 
     uint32_t crc = 0xFFFFFFFFU, done = 0;
     bool ok = true;
-    lcd_text(10, ROW(4), "writing", C_GREY, C_BLACK, 1);
+    lcd_text(MARGIN, BODY_Y + 80, "writing ", C_YELLOW, C_BLACK, 2);
     while (done < len && ok) {
         UINT got = 0;
         if (f_read(&fil, buf, sizeof(buf), &got) != FR_OK || got == 0) { ok = false; break; }
         ok = flash_program(APP_BASE_ADDR + done, buf, got) == FLASH_OK;
         crc = crc32_update(crc, buf, got);
         done += got;
-        lcd_progress(10, ROW(6), 300, 14, (int)(done * 100 / len), C_GREEN, C_BLACK);
+        lcd_progress(MARGIN, BODY_Y + 118, LCD_W - 2 * MARGIN, 28,
+                     (int)(done * 100 / len), C_GREEN, C_BLACK);
     }
     f_close(&fil);
     if (!ok) return false;
@@ -361,17 +386,23 @@ static int menu(int count, const char *live_name) {
     int shown = -1;
     for (;;) {
         if (shown != sel) {
+            const int sc = ROW_SCALE(count), h = ROW_H(count);
             screen("SELECT FIRMWARE");
             for (int i = 0; i < count; i++) {
                 const bool cur = (i == sel);
-                lcd_printf(16, ROW(1 + i), cur ? C_BLACK : C_WHITE,
-                           cur ? C_GREEN : C_BLACK, 2, " %s%s ",
-                           entries[i].name,
-                           streq(entries[i].name, live_name) ? " *" : "");
+                const bool live = streq(entries[i].name, live_name);
+                const int y = ROW_Y(count, i);
+                const uint16_t bg = cur ? C_GREEN : C_BLACK;
+                /* Fill the whole row first so the highlight is a bar across
+                 * the screen rather than a box crimped around the text. */
+                lcd_fill(MARGIN - 6, y - 5, LCD_W - 2 * (MARGIN - 6), h, bg);
+                lcd_text(MARGIN + 6, y, entries[i].name,
+                         cur ? C_BLACK : C_WHITE, bg, sc);
+                if (live)
+                    lcd_text(LCD_W - MARGIN - 8 - 6 * 2 * 9, y, "INSTALLED",
+                             cur ? C_BLACK : C_GREEN, bg, 2);
             }
-            lcd_text(10, ROW(2 + count) + 10,
-                     "jog to move, press to boot.  * = already installed",
-                     C_GREY, C_BLACK, 1);
+            footer("jog to move, press to boot");
             shown = sel;
         }
         if (JOG_UP())   { if (sel > 0) sel--;           wait_release(); }
@@ -400,7 +431,7 @@ void loader_main(void) {
 
     lcd_init();
     screen("BOOT SELECTOR");
-    lcd_text(10, ROW(1), "reading card", C_WHITE, C_BLACK, 2);
+    lcd_text(MARGIN, BODY_Y, "reading card", C_WHITE, C_BLACK, 3);
 
     if (!sd_init())                       die("no SD card");
     if (f_mount(&fs, "", 1) != FR_OK)     die("card not readable");
@@ -421,7 +452,8 @@ void loader_main(void) {
 
     if (have_state) {
         screen("SAVING SETTINGS");
-        lcd_printf(10, ROW(1), C_WHITE, C_BLACK, 2, "%s", st->name);
+        lcd_text(MARGIN, BODY_Y, st->name, C_WHITE, C_BLACK, 3);
+        footer("keeping this firmware's calibration on the card");
         if (!save_settings(st)) die("could not save settings");
     }
 
@@ -429,13 +461,14 @@ void loader_main(void) {
     if (!flash_image(e, &len, &crc)) die("firmware write failed");
 
     screen("RESTORING SETTINGS");
-    lcd_printf(10, ROW(1), C_WHITE, C_BLACK, 2, "%s", e->name);
+    lcd_text(MARGIN, BODY_Y, e->name, C_WHITE, C_BLACK, 3);
+    footer("putting its calibration back");
     if (!restore_settings(e)) die("could not restore settings");
 
     if (!write_state(e, len, crc)) die("could not write state page");
 
     screen("STARTING");
-    lcd_printf(10, ROW(1), C_GREEN, C_BLACK, 2, "%s", e->name);
+    lcd_text(MARGIN, BODY_Y, e->name, C_GREEN, C_BLACK, 3);
     delay_ms(400);
     jump_to_app();
 }

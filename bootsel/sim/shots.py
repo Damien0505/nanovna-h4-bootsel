@@ -1,0 +1,99 @@
+"""Render what the panel actually shows, straight out of the emulator.
+
+Boots the real bootsel.bin against a three-firmware card and dumps the
+emulated ST7796S framebuffer at the interesting moments.
+"""
+import sys, os, struct
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fat16 import Fat16
+from h4sim import H4
+from symbols import load
+from unicorn import UC_HOOK_CODE
+from unicorn.arm_const import UC_ARM_REG_R0
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOADER = os.path.join(HERE, "..", "loader", "build", "bootsel.bin")
+ELF = os.path.join(HERE, "..", "loader", "build", "bootsel.elf")
+
+INDEX = ("# name      | file         | settings start | settings length\n"
+         "NanoVNA-D   | NANOVNAD.BIN | 0x08023800 | 0x1C800\n"
+         "tinyPFA     | TINYPFA.BIN  | 0x08023800 | 0x1C800\n"
+         "DipStick    | DIPSTICK.BIN | 0x0802D800 | 0x12800\n")
+
+
+def fw(size, tag):
+    b = bytearray((i * 7 + tag) & 0xFF for i in range(size))
+    b[0:8] = struct.pack("<II", 0x2000A000, 0x08004101)
+    return bytes(b)
+
+
+def card():
+    f = Fat16(16)
+    d = f.mkdir("FIRMWARE")
+    f.add_file(d, "INDEX.TXT", INDEX.encode())
+    f.add_file(d, "NANOVNAD.BIN", fw(12288, 3))
+    f.add_file(d, "TINYPFA.BIN", fw(12288, 5))
+    f.add_file(d, "DIPSTICK.BIN", fw(16384, 9))
+    return f.finish()
+
+
+def jog(*w):
+    def fn(n):
+        for a, b, held in w:
+            if a <= n < b:
+                return held
+        return set()
+    return fn
+
+
+def shoot(name, jogfn, budget, stop_on=None, nth=1, preset=None):
+    loader = open(LOADER, "rb").read()
+    h = H4(loader, card(), jog=jogfn)
+    if preset:
+        for addr, data in preset:
+            o = addr - 0x08000000
+            h.flash[o:o + len(data)] = data
+            h.uc.mem_write(addr, bytes(data))
+    if stop_on:
+        syms, _ = load(ELF)
+        a = syms[stop_on]
+        hits = [0]
+        def cb(uc, addr, size, _):
+            hits[0] += 1
+            if hits[0] >= nth:
+                uc.emu_stop()
+        h.uc.hook_add(UC_HOOK_CODE, cb, begin=a, end=a)
+    h.run(max_instr=budget)
+    out = os.path.join(HERE, name)
+    h.lcd.png(out)
+    print("%-26s %s" % (name, out))
+    return h
+
+
+# 1. the menu, nothing chosen yet: hold the jog at power-on, then let go
+shoot("screen-menu.png", jog((0, 4, {"push"})), 120_000_000)
+
+# 2. same menu after jogging down twice
+shoot("screen-menu-dipstick.png",
+      jog((0, 4, {"push"}), (40, 48, {"down"}), (80, 88, {"down"})),
+      200_000_000)
+
+# 3. mid-write: stop a little way into the progress bar
+shoot("screen-writing.png",
+      jog((0, 4, {"push"}), (40, 70, {"push"})),
+      400_000_000, stop_on="lcd_progress", nth=2)
+
+# 4. an error: card present but no index on it
+def bare_card():
+    f = Fat16(16); f.mkdir("FIRMWARE"); return f.finish()
+loader = open(LOADER, "rb").read()
+h = H4(loader, bare_card(), jog=jog((0, 4, {"push"})))
+h.run(max_instr=60_000_000)
+h.lcd.png(os.path.join(HERE, "screen-error.png"))
+print("%-26s %s" % ("screen-error.png", os.path.join(HERE, "screen-error.png")))
+
+# 5. the menu with something already installed -- install first, then reboot
+h1 = shoot("screen-_tmp.png", jog((0, 4, {"push"}), (40, 70, {"push"})), 600_000_000)
+preset = [(0x08003800, bytes(h1.flash[0x3800:0x40000]))]
+shoot("screen-menu-installed.png", jog((0, 4, {"push"})), 200_000_000, preset=preset)
+os.remove(os.path.join(HERE, "screen-_tmp.png"))
