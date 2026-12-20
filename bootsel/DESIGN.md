@@ -107,7 +107,7 @@ __set_MSP(app[0]);
 
 ## Changes needed in each firmware
 
-Two, both mechanical, applied by `tools/relink.sh`:
+Three, all mechanical, applied by `tools/relink.sh`:
 
 1. `NANOVNA_STM32_F303/STM32F303xC.ld`: move `flash0` to `0x08004000` and
    reduce its length by the loader size. The length is **per firmware** --
@@ -115,10 +115,31 @@ Two, both mechanical, applied by `tools/relink.sh`:
    182k -> 166k for DipStick). `relink.sh` derives it automatically.
 2. `NANOVNA_STM32_F303/board.c`, first line of `__early_init()`:
    `*((volatile uint32_t *)0xE000ED08U) = 0x08004000U;  /* SCB->VTOR */`
+3. `Makefile`: `UDEFS+= -DCORTEX_VTOR_INIT=0x08004000U`
 
 ChibiOS 4.0.0's `crt0_v7m.S` has no `CRT0_VTOR_INIT`, so VTOR must be set by
-hand. `__early_init()` runs before interrupts are enabled, which is early
-enough. A raw register write avoids any CMSIS include dependency.
+hand; `__early_init()` is where that goes, and a raw register write avoids any
+CMSIS include dependency.
+
+**Step 3 is the one that actually matters, and step 2 alone is not enough.**
+ChibiOS's `port_init()`, reached from `chSysInit()`, does
+
+```c
+SCB->VTOR = CORTEX_VTOR_INIT;        /* chcore_v7m.h -- defaults to 0 */
+```
+
+which overwrites both step 2 and anything the loader set before jumping. At
+0x08000000 that is invisible, because address 0 aliases to main flash and the
+table is still right. Relocated, it aims the vector table at the loader, and
+`chSysInit` enables SysTick immediately afterwards, so the first interrupt
+vectors into whatever sits at the start of flash. The board comes up with its
+backlight on, nothing drawn and nothing on USB.
+
+This cost a full hardware debugging cycle to find (see RESULTS.md). Defining
+`CORTEX_VTOR_INIT` also makes each firmware self-sufficient: it holds the right
+vector table whether it was entered by the loader, by the trampoline, or
+directly by the ROM bootloader. `bootsel/sim/diag.py check` regression-tests
+all three.
 
 All three firmwares are open source and are NanoVNA-D forks, so all three
 take the same patch. A binary-only firmware could **not** be relocated —

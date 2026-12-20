@@ -8,6 +8,17 @@
 # Changes made:
 #   1. NANOVNA_STM32_F303/STM32F303xC.ld : flash0 org/len
 #   2. NANOVNA_STM32_F303/board.c        : set SCB->VTOR in __early_init()
+#   3. Makefile                          : -DCORTEX_VTOR_INIT=<base>
+#
+# Step 3 is the one that actually matters, and it is not optional.  ChibiOS's
+# port_init(), called from chSysInit(), does
+#     SCB->VTOR = CORTEX_VTOR_INIT;
+# which defaults to 0x00000000.  That silently undoes step 2 (and anything the
+# loader set before jumping).  At 0x08000000 it is harmless, because address 0
+# aliases to main flash and the table is still correct; relocated, it points the
+# table at the loader and the first interrupt vectors into whatever is there.
+# Found on hardware: the board came up with its backlight on, nothing drawn and
+# no USB, because chSysInit starts SysTick immediately after clearing VTOR.
 set -euo pipefail
 
 TREE="${1:?source tree required}"
@@ -52,5 +63,32 @@ inject = m.group(0) + (
 src = src[:m.start()] + inject + src[m.end():]
 io.open(path, 'w', encoding='utf-8', newline='').write(src)
 print("patched VTOR ->", base)
+PY
+fi
+
+# 3. CORTEX_VTOR_INIT -- see the header comment.  This is what keeps VTOR
+#    pointing at the relocated table once the kernel starts.
+MK="$TREE/Makefile"
+[ -f "$MK" ] || { echo "no $MK"; exit 1; }
+if grep -q "CORTEX_VTOR_INIT" "$MK"; then
+  echo "Makefile already defines CORTEX_VTOR_INIT"
+else
+  python - "$MK" "$BASE" <<'PY'
+import sys, io, re
+path, base = sys.argv[1], sys.argv[2]
+src = io.open(path, encoding='utf-8', newline='').read()
+# Anchor on the tree's own last UDEFS line: it is guaranteed to sit before
+# rules.mk, which is where UDEFS is finally consumed.
+ms = list(re.finditer(r"^UDEFS\+?=.*?(\r?\n)", src, re.M))
+assert ms, "no UDEFS line to append after"
+m = ms[-1]
+nl = m.group(1)
+# Comment on its own line: a trailing "# ..." on a make assignment keeps the
+# spaces before it in the variable's value.
+add = ("# ChibiOS port_init() zeroes SCB->VTOR unless this is set." + nl +
+       "UDEFS+= -DCORTEX_VTOR_INIT=%sU" % base + nl)
+src = src[:m.end()] + add + src[m.end():]
+io.open(path, 'w', encoding='utf-8', newline='').write(src)
+print("patched CORTEX_VTOR_INIT ->", base)
 PY
 fi
