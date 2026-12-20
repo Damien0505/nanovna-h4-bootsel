@@ -20,6 +20,18 @@ image linked at `0x08000000` will not run from the slot and the loader cannot
 tell the difference by looking -- it checks the length and the CRC32, not the
 link address.
 
+Since the loader cannot catch that, check the card before you trust it:
+
+```bash
+python -u ../sim/diag.py card /path/to/card/FIRMWARE
+```
+
+It boots every image in the directory under emulation and reports whether each
+one reaches the slot, keeps `SCB->VTOR` at the slot base, and is named in
+`INDEX.TXT`. A stock image fails it on the reset vector alone. This is the only
+check that looks at the bytes that will actually be flashed rather than at a
+build tree.
+
 ## Adding a firmware: one command
 
 `tools/add-firmware.sh` does the whole job -- clone or copy, relink, build,

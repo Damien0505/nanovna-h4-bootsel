@@ -11,6 +11,7 @@ Modes:
   compare <tree> <ref-bin>  run the relinked build and an unrelinked reference
                             under the same model and compare where they stop
   check                     regression: all three keep VTOR at the slot base
+  card    <FIRMWARE dir>    boot every .BIN on a prepared card and check it
 
 "tree" is a key from FIRMWARES below.  Peripherals the loader never touches are
 mapped as plain memory: straight-line init then proceeds, and a poll on a status
@@ -20,7 +21,7 @@ What this cannot tell you: anything involving interrupts, the si5351 or the
 codec.  It found the CORTEX_VTOR_INIT bug because that one is visible as a
 plain register write before any interrupt is needed.
 """
-import os, subprocess, sys
+import io, os, struct, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from unicorn import *
@@ -195,6 +196,66 @@ def mode_check(budget):
     return 1 if bad else 0
 
 
+def mode_card(dirpath):
+    """Boot each image on a prepared card.
+
+    This is the last check before the loader writes one of these into the slot,
+    and the only one that looks at the bytes that will actually be flashed
+    rather than at a build tree.  The loader itself cannot tell a stock image
+    from a relinked one -- it checks length and CRC32, not the link address.
+    """
+    import glob
+    index = os.path.join(dirpath, "INDEX.TXT")
+    declared = {}
+    if os.path.exists(index):
+        for line in io.open(index, encoding="utf-8", errors="replace"):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            f = [x.strip() for x in line.split("|")]
+            if len(f) >= 2:
+                declared[f[1].upper()] = f[0]
+
+    # Case-insensitive filesystems match both globs against the same file, so
+    # deduplicate on the normalised path rather than listing everything twice.
+    found = glob.glob(os.path.join(dirpath, "*.BIN")) + \
+            glob.glob(os.path.join(dirpath, "*.bin"))
+    images = sorted({os.path.normcase(os.path.abspath(f)): f
+                     for f in found}.values())
+    if not images:
+        sys.exit("no .BIN files in %s" % dirpath)
+
+    print("%-14s %-10s %-9s %-12s %s"
+          % ("file", "bytes", "entered", "final VTOR", "declared as"))
+    print("-" * 74)
+    bad = 0
+    for img in images:
+        data = open(img, "rb").read()
+        name = os.path.basename(img)
+        msp, reset = struct.unpack_from("<II", data, 0)
+        h, _ = boot(data)
+        problems = []
+        if not (0x20000000 <= msp <= 0x2000A000):
+            problems.append("MSP 0x%08X not in RAM" % msp)
+        if not (BASE <= (reset & ~1) < BASE + len(data)):
+            problems.append("reset 0x%08X outside the slot -- stock image?" % reset)
+        if not h.app_entered:
+            problems.append("never reached the slot")
+        if h.vtor != BASE:
+            problems.append("VTOR 0x%08X (CORTEX_VTOR_INIT missing?)" % h.vtor)
+        if name.upper() not in declared:
+            problems.append("not named in INDEX.TXT")
+        bad += 1 if problems else 0
+        print("%-14s %-10d %-9s 0x%08X   %s"
+              % (name, len(data), "yes" if h.app_entered else "NO", h.vtor,
+                 declared.get(name.upper(), "-")))
+        for prob in problems:
+            print("                 !! %s" % prob)
+    print()
+    print("card looks good" if not bad else "*** %d image(s) with problems ***" % bad)
+    return 1 if bad else 0
+
+
 def main():
     args = sys.argv[1:]
     if not args:
@@ -209,6 +270,8 @@ def main():
         mode_compare(rest[0], rest[1], budget)
     elif mode == "check":
         sys.exit(mode_check(budget))
+    elif mode == "card":
+        sys.exit(mode_card(rest[0]))
     else:
         sys.exit(__doc__)
 

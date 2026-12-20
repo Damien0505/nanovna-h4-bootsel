@@ -31,3 +31,6 @@ __pycache__/
 # Local scratch
 *.log
 .remember/
+
+# Staged SD-card contents, built locally
+card-staging/
