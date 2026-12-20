@@ -189,3 +189,146 @@ half-word programs is the full 141 KB image written and read back clean.
 What this still does not establish is that DipStick *runs* past those first
 instructions: the emulator has no si5351, no codec and no interrupts, so the
 application initialises into nothing. Only hardware answers that.
+
+# Hardware results — 21 December 2026
+
+First contact with the real device. The board arrived running **tinyPFA**, not
+NanoVNA-D: factory build `v1.2.00-222-g99dcc92`, built 1 January 2024.
+
+## What the device confirmed about itself
+
+Two facts the whole flash map rests on, both now read off the hardware rather
+than assumed:
+
+```
+info  ->  Platform: STM32F303xC Analog & DSP
+          Architecture: ARMv7E-M  Core Variant: Cortex-M4F
+          Version: ... [p:401, IF:24k, ADC:192k, Lcd:480x320]
+
+DFU   ->  @Internal Flash  /0x08000000/128*0002Kg
+```
+
+`128*0002Kg` is 128 pages of 2 KB = **262,144 bytes**. The F303CC ships in
+128 KB and 256 KB variants off the same die and ST only guarantees the first
+128 KB on the cheaper one, so this was a must-check. It is the 256 KB part.
+
+## Getting into DFU
+
+The factory firmware offers no working software route. `reset dfu` dropped the
+board off USB and brought it straight back still running tinyPFA — the F303
+failure mode that this project's tinyPFA tree documents, where the
+magic-word-plus-`NVIC_SystemReset()` trick works on F072 and silently returns
+to the application here.
+
+Two hardware routes work, and they are what the schematic predicts
+(`Schematic_NanoVNA-H4_REV4_3.pdf`, which matches this board exactly):
+
+- **P1** — a 2-pin header; `Boot0` is pin 44 of U4, behind `1N4148WS` (D2) and
+  a 200 Ω series resistor (R9). Bridge it at power-on. Beware that `BAT1` is
+  also a 2-pin connector; that one is the battery.
+- **Holding the jog button down at power-on**, which needs no case opening and
+  is what was actually used for most of this session.
+
+The stock 256 KB was backed up before anything was written:
+`backups/stock-h4-tinypfa-20261221.bin`, SHA-256 `b08008b4…0d36a95c`, verified
+by finding its own version string at offset 0x138B4 and a sane MSP and reset
+vector. **Its settings region is entirely 0xFF** — the unit shipped with no
+saved configuration or calibration at all.
+
+## Stage 1 failed, and why — `CORTEX_VTOR_INIT`
+
+Trampoline at 0x08000000 plus relinked NanoVNA-D at 0x08004000 produced a dead
+board: backlight on, nothing drawn, nothing on USB.
+
+The flash was not at fault. Read back and compared byte-for-byte, the
+trampoline matched exactly and all 90,200 bytes of the application matched
+exactly, which also proves dfu-util 0.9 writes this part correctly.
+
+The control test settled it. The *same source* and *same toolchain*, built
+unrelinked and flashed at 0x08000000, came up immediately and reported itself
+over USB. So the relocation was the only variable.
+
+`bootsel/sim/diag.py vtor` found the cause by logging every write to
+`SCB->VTOR`:
+
+```
+pc=0x08000010  <- 0x08004000   (the trampoline)
+pc=0x0800646E  <- 0x08004000   __early_init+0x6
+pc=0x080049DE  <- 0x00000000   chSysInit+0x26      <-- clears it
+```
+
+ChibiOS's `port_init()`, called from `chSysInit()`, does
+
+```c
+SCB->VTOR = CORTEX_VTOR_INIT;        /* chcore_v7m.h, defaults to 0x00000000 */
+```
+
+At 0x08000000 that is harmless, because address 0 aliases to main flash and the
+table is still correct — which is exactly why nobody notices. Relocated, it
+points the vector table at the loader, and `chSysInit` starts SysTick moments
+later, so the first interrupt vectors into whatever happens to be at the start
+of flash. The trampoline is 2 words of vector table followed by code, so the
+fault handler is code too, and the part locks up before USB or the display ever
+come up.
+
+Setting `-DCORTEX_VTOR_INIT=0x08004000U` is the fix. It is ChibiOS's own
+documented knob for precisely this situation, and it makes each firmware
+self-sufficient rather than relying on whoever jumped to it. `relink.sh` now
+applies it as step 3, and it is **not optional** — this is the single thing that
+stood between a working relink and a dead board.
+
+## Stage 1 passed
+
+With the fix, on hardware:
+
+| firmware | relinked size | result |
+|---|---|---|
+| NanoVNA-D 1.2.52 | 90,208 B | boots, sweeps, survives reset through the trampoline |
+| DipStick DT-1.09 | 144,344 B | boots, sweeps, survives reset through the trampoline |
+| tinyPFA | 96,616 B | built and emulator-clean; not yet flashed |
+
+NanoVNA-D was confirmed by build timestamp (`Dec 21 2026 - 10:29:53`,
+distinguishing it from the unrelinked control built at 10:20:04), then
+soft-reset with `reset`, which re-enters through the reset vector and therefore
+exercises the trampoline. It came back reporting the same build.
+
+It also *works*, not merely boots — 401 of 401 S11 points non-zero, |S11|
+0.54–0.74 with phase rotating smoothly from `(0.655, -0.006)` to
+`(-0.084, -0.551)`, which is an unterminated port on an uncalibrated
+instrument. That exercises the si5351, the mixer, the codec and the DSP. S21
+read ≈0, correct with nothing between the ports. DipStick likewise returned
+201 of 201 non-zero points.
+
+## Software DFU from an application is unreliable here
+
+NanoVNA-D's `reset dfu` worked repeatedly and was used to iterate without
+touching the board. The identical code path in DipStick jumped into the ROM but
+the ROM never enumerated, leaving a stale COM port and no DFU device — recovered
+by a power cycle, nothing worse.
+
+`boardDFUEnter()` in both trees only sets MSP and branches:
+
+```c
+void boardDFUEnter(void) {
+  __set_MSP(*((uint32_t *)(STM32F303xC_SYSTEM_MEMORY)));
+  ((void (*)(void))(*((uint32_t *)(STM32F303xC_SYSTEM_MEMORY + 4))))();
+}
+```
+
+It leaves USB enabled and configured and the clock tree at 72 MHz. The tinyPFA
+tree's own notes say the ROM's USB init assumes it starts from reset and lists
+the full teardown needed — release the D+ pull-up with `usbDisconnectBus()`,
+reset the APB peripherals, wind the clock back to HSI with the PLL off. That
+explains why this path is marginal rather than broken: it works when the
+leftover state happens not to matter.
+
+Practical consequence: **do not rely on `reset dfu` as the escape hatch.** The
+jog button at power-on is the one that always works.
+
+## Still open
+
+Stages 2 and 3 need the card populated with `/FIRMWARE/`, and the card was in
+the device for this session, so neither was attempted. The stock firmware did
+mount it and read its directory (`sd_list *` returned `SYSTEM~1`), which
+exercises the same SPI-mode path the loader's own SD code is ported from — the
+top item on the risk list, now much less worrying.

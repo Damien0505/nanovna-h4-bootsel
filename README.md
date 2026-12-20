@@ -135,18 +135,36 @@ reports success without rebuilding and you silently verify the old binary.
 
 ## First steps on real hardware
 
-Nothing here has run on a device yet. Work up in stages so that when something
-breaks you know which part broke, and verify the escape hatch **before** you
-need it.
+**Status, 21 December 2026: Stages 0 and 1 are done and passed on a real
+device.** Stage 1 failed first time and the cause is written up in
+[bootsel/RESULTS.md](bootsel/RESULTS.md) -- it was `CORTEX_VTOR_INIT`, and the
+fix is now part of `relink.sh`. Stages 2 and 3 are still untried, because they
+need the SD card populated and the card was in the device at the time.
+
+Work up in stages so that when something breaks you know which part broke, and
+verify the escape hatch **before** you need it.
 
 ### The escape hatch
 
-Jumpering **BOOT0 to Vdd** at power-on starts the STM32 ROM DFU bootloader,
-which lives in system memory and cannot be erased. That is the recovery path
-for every stage below, including a completely blank or garbage flash. Find the
-pads and confirm the device enumerates that way *before* writing anything.
-You also need `dfu-util` (or STM32CubeProgrammer); the DFU device is
-`0483:df11`.
+Starting the STM32 ROM DFU bootloader, which lives in system memory and cannot
+be erased, is the recovery path for every stage below, including a completely
+blank or garbage flash. You also need `dfu-util` (or STM32CubeProgrammer); the
+DFU device is `0483:df11`. Two routes work on HW v4.3:
+
+- **Hold the jog button down at power-on.** No disassembly, and this is the one
+  to use. It was the workhorse for the whole bring-up session.
+- **Bridge `P1` at power-on.** `P1` is a 2-pin header; per
+  `Schematic_NanoVNA-H4_REV4_3.pdf`, `Boot0` is pin 44 of U4 behind a
+  `1N4148WS` (D2) and a 200 Ω series resistor (R9), so bridging it is current
+  limited by design. The screen may stay blank -- the ROM does not drive the
+  LCD. ⚠️ `BAT1` is **also** a 2-pin connector; that one is the battery.
+
+**Do not rely on `reset dfu` from the running firmware.** It worked repeatedly
+on NanoVNA-D and was how this session iterated without touching the board, but
+the identical code path in DipStick jumped into the ROM and the ROM never
+enumerated, leaving a stale COM port until a power cycle. `boardDFUEnter()`
+only sets MSP and branches; it leaves USB configured and the clock at 72 MHz,
+which the ROM's USB init does not expect. Convenient, not dependable.
 
 ### Stage 0 -- back up the stock flash, and check the part
 
@@ -163,6 +181,16 @@ silicon, and ST only guarantees the first 128 KB on the cheaper one. Every H4
 build, stock included, uses the full 256 KB, so a 128 KB part would be a
 surprise -- but confirm it rather than assume, because the whole flash map here
 depends on it.
+
+**Done.** The DFU target reported `@Internal Flash /0x08000000/128*0002Kg` --
+128 pages of 2 KB, so 262,144 bytes. It is the 256 KB part and the map holds.
+The backup is `backups/stock-h4-tinypfa-20261221.bin` (SHA-256
+`b08008b4...0d36a95c`).
+
+Two surprises worth knowing if you are repeating this. The board shipped
+running **tinyPFA**, not NanoVNA-D (factory build `v1.2.00-222-g99dcc92`,
+1 January 2024). And its settings region is entirely `0xFF`: the unit arrived
+with no saved configuration or calibration, so there was nothing to preserve.
 
 ### Stage 1 -- does a relinked firmware run at all?
 
@@ -190,6 +218,28 @@ reset-like machine.
 
 Do not leave the trampoline installed: it cannot select anything and cannot
 recover.
+
+**Done -- but it failed the first time, and the reason is worth your attention.**
+A relinked firmware built without `-DCORTEX_VTOR_INIT=<base>` gives a dead
+board: backlight on, nothing drawn, nothing on USB. ChibiOS's `port_init()`
+assigns `SCB->VTOR = CORTEX_VTOR_INIT` during `chSysInit()`, which defaults to
+zero and silently undoes every earlier attempt to point the vector table at the
+relocated image. It is invisible at 0x08000000 because address 0 aliases to
+main flash. `relink.sh` now sets it; if you relink by hand, do not omit it.
+Full account in [bootsel/RESULTS.md](bootsel/RESULTS.md).
+
+With the fix, all of this was confirmed on hardware:
+
+| firmware | relinked | result |
+|---|---|---|
+| NanoVNA-D 1.2.52 | 90,208 B | boots, sweeps, survives reset via the trampoline |
+| DipStick DT-1.09 | 144,344 B | boots, sweeps, survives reset via the trampoline |
+| tinyPFA | 96,616 B | built, emulator-clean, not yet flashed |
+
+"Sweeps" means real data, not just enumeration: NanoVNA-D returned 401 of 401
+non-zero S11 points with |S11| 0.54-0.74 and smoothly rotating phase, which is
+an unterminated port on an uncalibrated instrument and exercises the si5351,
+mixer, codec and DSP.
 
 ### Stage 2 -- the loader, with one firmware
 
@@ -235,7 +285,10 @@ CARD-LAYOUT.md), and exercise the part that actually matters:
 1. **SD card compatibility.** The emulated card is an idealised SDHC. Real
    cards vary in SPI mode; the stock firmware wants a slow card and up to
    32 GB. If the loader cannot see the card, try a different one before
-   suspecting the code.
+   suspecting the code. *Partly answered:* the stock firmware mounted the test
+   card and listed its directory (`sd_list *` -> `SYSTEM~1`), and since the
+   loader's SD code is ported from that same firmware, this is now much less
+   worrying than it was.
 2. **Shared SPI bus.** The LCD and the card are on the same bus. The loader
    drives chip select itself and drains the FIFO between devices, but this is
    the area with the least emulated fidelity.

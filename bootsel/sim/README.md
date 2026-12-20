@@ -41,6 +41,7 @@ a test bench for the loader, not a NanoVNA simulator.
 | `symbols.py` | reads the loader ELF so failures can be named |
 | `boot.py` | one emulated power-on, with `die()` trapped and reported |
 | `test_boot.py` | the test cases |
+| `diag.py` | follows control *into* an application firmware |
 
 ## Running
 
@@ -60,3 +61,28 @@ permanently set, so the FIFO-drain loop could never exit. `spi_drain()` is
 correct on silicon -- `RXNE` is transfer-driven there. Worth recording because
 it is the failure mode to expect from a hand-written peripheral model: the
 emulator is guilty until proven otherwise.
+
+## Diagnosing an application, not the loader
+
+`test_boot.py` stops the moment control reaches the app slot, because that is
+where the loader's job ends. `diag.py` keeps going, which is what you need when
+a relinked firmware boots on the bench and then does nothing:
+
+```bash
+python -u diag.py check                 # all three keep VTOR at the slot base
+python -u diag.py trace tinypfa         # where does it stop, and in what loop
+python -u diag.py vtor  nanovna-d       # who writes SCB->VTOR, and what with
+python -u diag.py compare nanovna-d ../../ref-nanovna-d/build/H4.bin
+```
+
+Peripherals the loader never touches are mapped as plain memory, so
+straight-line init proceeds and a poll on a status bit simply spins -- which
+shows up in the hottest-PC list.
+
+This is how the `CORTEX_VTOR_INIT` bug was found after it killed the board on
+the bench. `vtor` mode printed the three writes in order and the third one,
+from `chSysInit`, was a zero. Note what made that findable: it is a plain
+register write, visible before any interrupt is needed. The same model still
+cannot say anything about interrupts, the si5351 or the codec, so `compare`
+reporting "no difference" is weaker evidence than it sounds -- both builds
+reached `_idle_thread` happily while only one of them worked on hardware.
