@@ -332,3 +332,119 @@ the device for this session, so neither was attempted. The stock firmware did
 mount it and read its directory (`sd_list *` returned `SYSTEM~1`), which
 exercises the same SPI-mode path the loader's own SD code is ported from — the
 top item on the risk list, now much less worrying.
+
+# Stage 2 on hardware -- 21 December 2026
+
+The loader runs on the device. First boot showed the menu, read `INDEX.TXT`
+off the card, flashed the chosen firmware and jumped; later boots took the
+fast path. All three relinked firmwares have now run on hardware -- tinyPFA
+was selected from the menu and came up as `Build Time: Dec 21 2026 - 10:47:44`,
+matching `TINYPFA.BIN` on the card.
+
+Three bugs, found in this order. None of them could have been found in
+emulation as the emulator stood, and two of them the emulator actively
+endorsed.
+
+## 1. A perfect screen on an unlit panel
+
+Symptom: power on, *nothing* -- not even a backlight. Different from the
+Stage 1 failure, which had the backlight on.
+
+The loader had no backlight code at all. On this board the LCD backlight is
+**PA5 driven by DAC1 channel 2**, not a GPIO:
+
+    NANOVNA_STM32_F303/board.h:  * PA5 - lcd backlight (analog out)
+    ui.c: static void lcd_setBrightness(uint16_t b) {
+            dac_setvalue_ch2(700 + b*(4000-700)/100); }
+
+`DEFAULT_BRIGHTNESS` is 70, so 70 -> 3010 counts; `backlight_init()` now
+matches that exactly, so the loader's screen is the same brightness as the
+firmware's. It is called just before `lcd_init()` and *not* in `gpio_init()`,
+so a fast-path boot never blinks the lamp on before handing over.
+
+This also explains the Stage 1 symptom in retrospect: the application showed a
+lit backlight because ChibiOS's `halInit()` -> `boardInit()` configures PA5
+before `chSysInit()` hung it. The loader never got one because it never asked.
+
+The emulator modelled the display controller but not the lamp, so a drawn
+screen and an invisible screen were the same thing to it. `test_boot.py` now
+asserts the backlight value on the menu path and asserts it stays off on the
+fast path.
+
+## 2. The jog switch closes to VCC, not to ground
+
+Symptom: menu on screen, three entries correct, but the jog would not move the
+selection.
+
+The pin numbers were right (`BUTTON=0, LEVER1=1, PUSH=2, LEVER2=3`, matching
+the reference). The polarity was wrong in both halves:
+
+    board.h:  PIN_PUPDR_PULLDOWN(0) | PULLDOWN(1) | PULLDOWN(2) | PULLDOWN(3)
+    ui.c:     button_set = (last_button ^ cur_button) & cur_button;   /* HIGH */
+
+Pull-**down**, active-**high**. The loader had pull-up and active-low, so the
+lever lines sat high and stayed high when closed -- indistinguishable, forever.
+
+The emulator had the same assumption hard-coded: `v = 0xFFFF  # all pulled up
+/ released`, clearing bits when held. It was not merely silent about the bug,
+it enforced it. The model now derives the idle level from the configured
+`PUPDR` and drives a closed contact to 1, so a wrong pull makes pressed and
+released identical in emulation too. Verified by reintroducing the bug: the
+suite stops passing.
+
+The switch is a K1-1502SA-04 (Korean Hroparts Elec). Which rail the common
+sits on is a board decision, not a datasheet one, so `board.h` is the
+authority here.
+
+## 3. The gesture that opened the menu also dismissed it
+
+Symptom: holding the jog left or right reached the menu; holding the centre
+press did not.
+
+Not a hardware quirk. `held_at_boot()` accepted the centre press as "show me
+the menu", then `menu()` drew one frame and read that same *still-held* press
+as "select". `sel` starts at the installed firmware, so it instantly
+re-selected it and booted. The menu really did appear -- for about 10 ms.
+
+`menu()` is now edge-triggered, with every previous state seeded as pressed so
+anything still held from the boot gesture must be released before it counts.
+
+`MENU_THEN_PICK` in `test_boot.py` held `push` at boot and the suite passed
+anyway: on a blank slot the instant selection happened to land on the entry
+the test expected. The test and the loader were wrong in the same direction,
+which is the failure mode worth remembering -- a test written from the same
+mental model as the code cannot contradict it.
+
+## Added as a result: the loader's own DFU escape hatch
+
+The centre press at power-on now hands over to the ROM bootloader, checked as
+the first thing `loader_main()` does, before `clock_init()`. Confirmed on
+hardware: a DFU device enumerates and no serial port appears.
+
+Caveat worth stating: this cannot be *proved* from outside, because the
+applications also check a button at boot and enter DFU themselves -- that is
+most likely the route originally found with the factory firmware. On a
+fast-path boot both produce a DFU device and USB cannot distinguish them. What
+the emulator does prove is that the loader's path reaches the ROM without
+reading the card, lighting the panel or erasing anything. The reason to have
+it anyway: the applications' check only helps when there is a working
+application in the slot.
+
+`wait_release()` is now bounded at 2 s. A line that reads stuck-pressed could
+otherwise wedge the loader on the menu with DFU the only way out -- which is
+exactly how the reintroduced bug behaved when testing point 2.
+
+## Checks
+
+| check | result |
+|---|---|
+| card written to the real SD card, hashes vs staging | 4/4 match, cache flushed |
+| `diag.py card` against the card itself | pass, all three enter the slot, VTOR `0x08004000` |
+| loader rebuilt from clean | 11,524 B of 14,336 (80.4%) |
+| `test_boot.py` | **40 passed, 0 failed** (was 31; +3 backlight, +6 DFU) |
+| `verify.py` | `PROBLEMS: none` |
+| flash readback vs `bootsel.bin` | byte-exact |
+| hardware: menu, card read, flash, jump | pass |
+| hardware: fast path | pass, no menu, no card read |
+| hardware: relinked tinyPFA from the menu | pass, build 10:47:44 |
+| hardware: centre press -> DFU | pass, DFU enumerated, no serial port |

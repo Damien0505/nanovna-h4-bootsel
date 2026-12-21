@@ -128,21 +128,31 @@ static void die(const char *msg) {
 }
 
 /* The jog switch: LEVER1/LEVER2 either side, PUSH to confirm. Active low. */
-#define JOG_UP()    (!GPIO_GET(GPIOA, PIN_LEVER1))
-#define JOG_DOWN()  (!GPIO_GET(GPIOA, PIN_LEVER2))
-#define JOG_PUSH()  (!GPIO_GET(GPIOA, PIN_PUSH))
+/* Active HIGH: the switch closes to VCC and the pins are pulled down.  See
+ * the note in hal.c gpio_init(). */
+#define JOG_UP()    (GPIO_GET(GPIOA, PIN_LEVER1))
+#define JOG_DOWN()  (GPIO_GET(GPIOA, PIN_LEVER2))
+#define JOG_PUSH()  (GPIO_GET(GPIOA, PIN_PUSH))
 
+/* Only the levers open the menu.  The centre press is reserved for DFU and is
+ * handled in enter_rom_dfu_if_held(), before the clock is even touched. */
 static bool held_at_boot(void) {
-    /* Sample for 20 ms; any of the three held means "show me the menu". */
     for (int i = 0; i < 20; i++) {
-        if (JOG_PUSH() || JOG_UP() || JOG_DOWN()) return true;
+        if (JOG_UP() || JOG_DOWN()) return true;
         delay_ms(1);
     }
     return false;
 }
 
+/* Bounded on purpose.  If a line ever reads stuck-pressed -- a wrong pull
+ * setting, a shorted switch, a damaged pad -- an unbounded wait here wedges
+ * the loader with the menu on screen and no way out but DFU.  Two seconds is
+ * far longer than any human press, so giving up costs a real user nothing. */
 static void wait_release(void) {
-    while (JOG_PUSH() || JOG_UP() || JOG_DOWN()) delay_ms(5);
+    for (int ms = 0; ms < 2000; ms += 5) {
+        if (!(JOG_PUSH() || JOG_UP() || JOG_DOWN())) break;
+        delay_ms(5);
+    }
     delay_ms(30);
 }
 
@@ -413,6 +423,8 @@ static int menu(int count, const char *live_name) {
         if (streq(entries[i].name, live_name)) sel = i;
 
     int shown = -1;
+    /* Seeded pressed: see the edge-detect note below. */
+    bool prev_up = true, prev_dn = true, prev_pu = true;
     for (;;) {
         if (shown != sel) {
             const int sc = ROW_SCALE(count), h = ROW_H(count);
@@ -447,16 +459,64 @@ static int menu(int count, const char *live_name) {
             footer("jog to move, press to boot");
             shown = sel;
         }
-        if (JOG_UP())   { if (sel > 0) sel--;           wait_release(); }
-        if (JOG_DOWN()) { if (sel < count - 1) sel++;   wait_release(); }
-        if (JOG_PUSH()) { wait_release(); return sel; }
+        /* Act on the press edge, not the level.  held_at_boot() accepts the
+         * centre press as "show me the menu", so on entry that same press is
+         * still down; on a level test the first loop immediately read it as
+         * "select" and booted the installed firmware after one frame of menu.
+         * Seeding every previous state as pressed means anything still held
+         * from the boot gesture must be released before it counts. */
+        const bool up = JOG_UP(), dn = JOG_DOWN(), pu = JOG_PUSH();
+        if (up && !prev_up) { if (sel > 0) sel--; }
+        if (dn && !prev_dn) { if (sel < count - 1) sel++; }
+        if (pu && !prev_pu) { wait_release(); return sel; }
+        prev_up = up; prev_dn = dn; prev_pu = pu;
         delay_ms(10);
     }
 }
 
 /* ---------------------------------------------------------------- main */
 
+/* STM32F303xC system memory.  Confirmed on this board by reading the ROM
+ * vector table over the firmware's shell: MSP 0x20001258, entry 0x1FFFF1BD. */
+#define SYSMEM_BASE 0x1FFFD800U
+
+/* Centre press at power-on hands the board to the ROM bootloader, giving the
+ * loader a DFU escape hatch of its own -- without it, a broken loader can only
+ * be recovered through the BOOT0 pads.
+ *
+ * This runs FIRST, before clock_init(), and that is the whole point: the chip
+ * is still on HSI with the PLL off, no USB, and no peripheral enabled, which
+ * is the state the ROM expects to start from.  Jumping later means undoing a
+ * configured 72 MHz system with a live USB peripheral, which is exactly what
+ * makes the applications' own "reset dfu" unreliable on this part.
+ *
+ * Interrupts are deliberately left enabled: the ROM services USB from them. */
+static void enter_rom_dfu_if_held(void) {
+    RCC->AHBENR |= RCC_AHBENR_GPIOAEN;
+    GPIOA->MODER &= ~(3U << (PIN_PUSH * 2));                  /* input      */
+    GPIOA->PUPDR  = (GPIOA->PUPDR & ~(3U << (PIN_PUSH * 2)))
+                  | (2U << (PIN_PUSH * 2));                   /* pull-down  */
+
+    /* Let the pull settle.  A plain loop, because the cycle counter is not
+     * running yet and the core is on HSI, not the 72 MHz delay_ms assumes. */
+    for (volatile uint32_t i = 0; i < 20000; i++) { }
+
+    if (!GPIO_GET(GPIOA, PIN_PUSH)) return;
+
+    RCC->APB2ENR |= RCC_APB2ENR_SYSCFGEN;
+    SYSCFG->CFGR1 = (SYSCFG->CFGR1 & ~SYSCFG_CFGR1_MEM_MODE) | 1U;
+
+    const uint32_t *v = (const uint32_t *)SYSMEM_BASE;
+    SCB->VTOR = SYSMEM_BASE;
+    __DSB();
+    __ISB();
+    __set_MSP(v[0]);
+    ((void (*)(void))v[1])();
+    for (;;) { }
+}
+
 void loader_main(void) {
+    enter_rom_dfu_if_held();
     clock_init();
     gpio_init();
     spi_init();
@@ -471,6 +531,9 @@ void loader_main(void) {
         jump_to_app();
     }
 
+    /* Light the panel only now: the fast path above jumps straight into the
+     * firmware, which sets its own brightness, so a normal boot never blinks. */
+    backlight_init();
     lcd_init();
     screen("BOOT SELECTOR");
     lcd_text(MARGIN, BODY_Y, "reading card", C_WHITE, C_BLACK, 3);

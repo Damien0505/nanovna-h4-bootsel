@@ -23,6 +23,9 @@ RCC_R   = 0x40021000
 GPIOA_R = 0x48000000
 GPIOB_R = 0x48000400
 SPI1_R  = 0x40013000
+DAC_R   = 0x40007400           # DAC1; ch2 on PA5 is the LCD backlight
+SYSCFG_R = 0x40010000          # MEM_MODE, for the ROM bootloader remap
+SYSMEM, SYSMEM_SIZE = 0x1FFFD800, 0x2000   # STM32F303xC system memory
 PPB     = 0xE0000000           # DWT, SCB, CoreDebug all live up here
 
 SECTOR = 512
@@ -197,6 +200,12 @@ class H4:
         self.uc.mem_map(FLASH_BASE, FLASH_SIZE)
         self.uc.mem_map(RAM_BASE, RAM_SIZE)
         self.uc.mem_map(CCM_BASE, CCM_SIZE)
+        # The ROM bootloader.  Only the vector table matters: entry points at
+        # a halt instruction, so reaching it is observable and goes no further.
+        self.uc.mem_map(SYSMEM, SYSMEM_SIZE)
+        self.uc.mem_write(SYSMEM, struct.pack('<II', 0x20001258, SYSMEM + 0x201))
+        self.uc.mem_write(SYSMEM + 0x200, b'\xfe\xe7')      # b .
+
         self.uc.mem_write(FLASH_BASE, bytes(self.flash))
 
         # peripheral state
@@ -223,10 +232,14 @@ class H4:
         self.app_entered = False
         self.app_pc = 0
         self.blocks = 0
+        self.dac = {}
+        self.rom_entered = False
+        self.backlight = None      # DHR12R2 value, None if never lit
 
         for base, size in ((FLASH_R, 0x400), (RCC_R, 0x400),
                            (GPIOA_R, 0x400), (GPIOB_R, 0x400),
-                           (SPI1_R, 0x400)):
+                           (SPI1_R, 0x400), (DAC_R, 0x400),
+                           (SYSCFG_R, 0x400)):
             self.uc.mmio_map(base, size, self._rd, base, self._wr, base)
         self.uc.mmio_map(PPB, 0x100000, self._ppb_rd, None, self._ppb_wr, None)
 
@@ -238,6 +251,10 @@ class H4:
         # costs more than everything else in the emulator put together.
         self.uc.hook_add(UC_HOOK_BLOCK, self._block, begin=FLASH_BASE,
                          end=FLASH_BASE + FLASH_SIZE - 1)
+        # Separately scoped: execution leaving flash for the ROM bootloader is
+        # a successful outcome, not a fault, so it needs observing too.
+        self.uc.hook_add(UC_HOOK_BLOCK, self._block, begin=SYSMEM,
+                         end=SYSMEM + SYSMEM_SIZE - 1)
         if trace:
             self.uc.hook_add(UC_HOOK_CODE, self._code, begin=FLASH_BASE,
                              end=FLASH_BASE + FLASH_SIZE - 1)
@@ -246,6 +263,10 @@ class H4:
     # ------------------------------------------------------------- tracing
     def _block(self, uc, addr, size, _):
         self.blocks += 1
+        if SYSMEM <= addr < SYSMEM + SYSMEM_SIZE:
+            self.rom_entered = True
+            uc.emu_stop()
+            return
         if addr >= FLASH_BASE + 0x4000:
             self.app_entered = True
             self.app_pc = addr
@@ -294,6 +315,9 @@ class H4:
                 return self.fl[0x0C]
             return self.fl.get(offset, 0)
 
+        if base == DAC_R:
+            return self.dac.get(offset, 0)
+
         if base == RCC_R:
             v = self.rcc.get(offset, 0)
             if offset == 0x00:                     # CR: report everything ready
@@ -308,15 +332,24 @@ class H4:
         if base in self.gpio:
             g = self.gpio[base]
             if offset == 0x10:                     # IDR
-                v = 0xFFFF                         # all pulled up / released
+                v = 0xFFFF
                 if base == GPIOA_R:
                     self.idr_reads += 1
                     held = (self.jog(self.idr_reads) if callable(self.jog)
                             else self.jog)
-                    if 'button' in held: v &= ~(1 << 0)
-                    if 'up'     in held: v &= ~(1 << 1)
-                    if 'push'   in held: v &= ~(1 << 2)
-                    if 'down'   in held: v &= ~(1 << 3)
+                    # Model the switch electrically rather than assuming a
+                    # polarity.  On this board PA0..PA3 close to VCC, so a
+                    # closed contact reads 1 and an open one reads whatever
+                    # the configured internal pull says.  Getting the pull
+                    # wrong therefore makes pressed and released identical,
+                    # which is precisely the hardware failure -- so the model
+                    # reproduces it instead of hiding it.
+                    pupdr = g.get('PUPDR', 0)
+                    for bit, nm in ((0, 'button'), (1, 'up'),
+                                    (2, 'push'), (3, 'down')):
+                        pull = (pupdr >> (bit * 2)) & 3
+                        level = 1 if nm in held else (1 if pull == 1 else 0)
+                        v = (v | (1 << bit)) if level else (v & ~(1 << bit))
                 return v
             if offset == 0x14:
                 return g['ODR']
@@ -343,6 +376,14 @@ class H4:
                 self.spi_bytes += 1
                 return
             self.spi[offset] = value
+            return
+
+        if base == DAC_R:
+            self.dac[offset] = value
+            # DHR12R2 drives PA5.  Only count it as lit if channel 2 is
+            # actually enabled, so EN2 missing still reads as a dark panel.
+            if offset == 0x14 and (self.dac.get(0x00, 0) & (1 << 16)):
+                self.backlight = value & 0xFFF
             return
 
         if base == FLASH_R:

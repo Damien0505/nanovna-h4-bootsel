@@ -24,10 +24,32 @@ stage-and-reflash loader, not execute-in-place multiboot:
 ```
 
 A normal power-on costs nothing: the loader CRC-checks the slot against its
-state page and jumps, without reading the card or lighting the panel. Holding
-the jog switch brings up a menu. Changing firmware takes about 5-7 seconds and
-carries that firmware's calibration data to and from the card, so each one
-keeps its own calibrations.
+state page and jumps, without reading the card or lighting the panel. Changing
+firmware takes about 5-7 seconds and carries that firmware's calibration data
+to and from the card, so each one keeps its own calibrations.
+
+### The three power-on gestures
+
+| held at power-on | what happens |
+|---|---|
+| nothing | fast path: CRC-check the slot and jump straight into the firmware |
+| jog **left or right** | the menu |
+| jog **centre** pressed in | hand over to the STM32 ROM bootloader (DFU) |
+
+The centre press is deliberately *not* a way into the menu. It is the loader's
+own escape hatch, and it is checked before `clock_init()` runs -- before the
+PLL, before USB, before the card. That early check is the whole reason it is
+dependable: the ROM expects to start from a chip that has just come out of
+reset, which is precisely what it gets. The applications' own `reset dfu` has
+to dismantle a configured 72 MHz system with a live USB peripheral instead,
+which is why it is unreliable on this part (it worked from NanoVNA-D and hung
+in the ROM from DipStick). The applications also check a button at boot, but
+only the loader's check still works when the slot is empty, half-written or
+corrupt -- which is when you actually need it.
+
+Inside the menu the centre press selects. That is unambiguous because it is a
+different moment, but it does mean the menu must be edge-triggered rather than
+level-triggered: see the note in `menu()`.
 
 ## Adding a firmware
 
@@ -49,7 +71,7 @@ Not mockups -- these are the emulated ST7796S framebuffer, rendered from the
 real `bootsel.bin` running in `bootsel/sim`. Regenerate with
 `cd bootsel/sim && python shots.py`.
 
-Hold the jog switch at power-on and you get the menu. Versions come from the
+Hold the jog **left or right** at power-on and you get the menu. Versions come from the
 fifth field of `INDEX.TXT`; the yellow bar marks what is already in the slot,
 and picking that one boots straight away with no reflash:
 

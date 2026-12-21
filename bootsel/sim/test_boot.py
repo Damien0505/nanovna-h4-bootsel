@@ -29,9 +29,12 @@ def card_with(files, index):
     return f.finish()
 
 
-# jog: held at power-on so the menu appears, released, then one press.
-MENU_THEN_PICK = jog_script((0, 4, {"push"}), (40, 70, {"push"}))
-PICK_SECOND    = jog_script((0, 4, {"push"}), (40, 48, {"down"}), (80, 110, {"push"}))
+# jog: a LEVER held at power-on opens the menu -- the centre press is reserved
+# for DFU and is tested separately.  Note the menu is edge-triggered, so the
+# lever still held on entry is ignored until released, which is the point.
+MENU_THEN_PICK = jog_script((0, 6, {"up"}), (40, 70, {"push"}))
+PICK_SECOND    = jog_script((0, 6, {"up"}), (40, 48, {"down"}), (80, 110, {"push"}))
+HOLD_CENTRE    = jog_script((0, 3, {"push"}))
 
 
 def t_fresh_install():
@@ -44,6 +47,13 @@ def t_fresh_install():
     h = r.h
     check("no die()", r.died is None, repr(r.died))
     check("jumped to the app", h.app_entered)
+    # A drawn screen on an unlit panel looks identical to a dead board; that
+    # is how the first hardware boot of the loader presented.  PA5 is DAC1
+    # channel 2, so "did it draw?" and "is it visible?" are separate questions.
+    check("backlight lit for the menu", h.backlight is not None,
+          "DAC ch2 never written with EN2 set")
+    check("backlight at firmware default", h.backlight == 3010,
+          str(h.backlight))
     check("VTOR set to app base", h.vtor == APP_BASE, hex(h.vtor))
     check("slot holds the image byte for byte",
           bytes(h.flash[0x4000:0x4000 + len(fw)]) == fw)
@@ -77,6 +87,8 @@ def t_fast_path(prev_flash, fw):
     check("did not erase anything", h.erases == 0, "%d pages" % h.erases)
     check("did not program anything", h.programs == 0, "%d" % h.programs)
     check("never lit the panel", len(h.lcd.cmds) == 0, "%d cmds" % len(h.lcd.cmds))
+    check("never turned the backlight on", h.backlight is None,
+          str(h.backlight))
 
 
 def t_corrupt_slot(prev_flash, fw):
@@ -139,6 +151,24 @@ def t_oversize_image():
           all(b == 0xFF for b in r.h.flash[0x4000:0x5000]))
 
 
+def t_centre_enters_dfu():
+    print("\n=== centre press at power-on hands over to the ROM ===")
+    fw = make_fw(8192)
+    card = card_with([("TESTFW.BIN", fw)],
+                     "# name | file | settings start | settings length\n"
+                     "TestFW | TESTFW.BIN | 0x08023800 | 0x1C800\n")
+    r = Run(card, HOLD_CENTRE, label="centre -> DFU").go().report()
+    h = r.h
+    check("no die()", r.died is None, repr(r.died))
+    check("entered the ROM bootloader", h.rom_entered)
+    check("did not enter the app", not h.app_entered)
+    # It must bail out before touching anything: this is the escape hatch used
+    # when the rest of the loader is suspect.
+    check("never read the card", h.sd.reads == 0, "%d reads" % h.sd.reads)
+    check("never lit the panel", h.backlight is None, str(h.backlight))
+    check("erased nothing", h.erases == 0, "%d pages" % h.erases)
+
+
 def main():
     h, fw = t_fresh_install()
     t_fast_path(h.flash, fw)
@@ -146,6 +176,7 @@ def main():
     t_no_index()
     t_bad_index_lines()
     t_oversize_image()
+    t_centre_enters_dfu()
     print("\n================ %d passed, %d failed" % (len(PASS), len(FAIL)))
     for f in FAIL:
         print("   FAILED: %s" % f)

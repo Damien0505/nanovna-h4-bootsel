@@ -63,8 +63,10 @@ static void pin_mode(GPIO_TypeDef *p, uint32_t pin, uint32_t moder,
 #define MODE_IN   0U
 #define MODE_OUT  1U
 #define MODE_AF   2U
+#define MODE_ANA  3U
 #define PUPD_NONE 0U
 #define PUPD_UP   1U
+#define PUPD_DOWN 2U
 
 void gpio_init(void) {
     RCC->AHBENR |= RCC_AHBENR_GPIOAEN | RCC_AHBENR_GPIOBEN;
@@ -84,13 +86,28 @@ void gpio_init(void) {
     pin_mode(GPIOB, PIN_SPI_MISO,  MODE_AF,  PUPD_UP,   5);
     pin_mode(GPIOB, PIN_SPI_MOSI,  MODE_AF,  PUPD_NONE, 5);
 
-    pin_mode(GPIOA, PIN_BUTTON,    MODE_IN,  PUPD_UP,   0);
-    pin_mode(GPIOA, PIN_LEVER1,    MODE_IN,  PUPD_UP,   0);
-    pin_mode(GPIOA, PIN_PUSH,      MODE_IN,  PUPD_UP,   0);
-    pin_mode(GPIOA, PIN_LEVER2,    MODE_IN,  PUPD_UP,   0);
+    /* The jog switch closes to VCC, not to ground: NanoVNA-D's board.h sets
+     * PA0..PA3 pull-DOWN and btn_check() treats a HIGH bit as pressed.  With a
+     * pull-up the lever lines sit high and stay high when closed, so they can
+     * never register -- which is how it behaved on hardware. */
+    pin_mode(GPIOA, PIN_BUTTON,    MODE_IN,  PUPD_DOWN, 0);
+    pin_mode(GPIOA, PIN_LEVER1,    MODE_IN,  PUPD_DOWN, 0);
+    pin_mode(GPIOA, PIN_PUSH,      MODE_IN,  PUPD_DOWN, 0);
+    pin_mode(GPIOA, PIN_LEVER2,    MODE_IN,  PUPD_DOWN, 0);
 }
 
 /* ---- SPI1, master, 8-bit, mode 0 ---- */
+/* The backlight is PA5 driven by DAC1 channel 2, not a GPIO.  Without this the
+ * loader draws a perfectly good screen onto an unlit panel and looks dead --
+ * which is exactly how it presented on hardware the first time.  The emulator
+ * cannot catch it: it models the display controller, not the lamp. */
+void backlight_init(void) {
+    pin_mode(GPIOA, PIN_LCD_BL, MODE_ANA, PUPD_NONE, 0);
+    RCC->APB1ENR |= RCC_APB1ENR_DAC1EN;
+    DAC->CR      |= DAC_CR_EN2;
+    DAC->DHR12R2  = BL_DAC_DEFAULT;
+}
+
 void spi_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
     RCC->APB2RSTR |=  RCC_APB2RSTR_SPI1RST;   /* known state: the I2S/SPI   */

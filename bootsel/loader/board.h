@@ -18,6 +18,13 @@
 #define PIN_LCD_CD      7
 #define PIN_LCD_RESET   15
 
+/* ---- LCD backlight: PA5, driven by DAC1 channel 2 ----
+ * Not a GPIO.  NanoVNA-D's lcd_setBrightness() maps 0..100 onto DAC counts
+ * 700..4000 (ui.c), and DEFAULT_BRIGHTNESS is 70, so 70 -> 3010.  Match it,
+ * so the loader's screen is the same brightness as the firmware's. */
+#define PIN_LCD_BL      5
+#define BL_DAC_DEFAULT  3010U
+
 /* ---- SD card: PB11 CS ---- */
 #define PIN_SD_CS       11
 
