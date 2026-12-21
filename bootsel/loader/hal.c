@@ -1,3 +1,18 @@
+/*
+ * nanovna-h4-bootsel -- SD-card firmware selector for the NanoVNA-H4.
+ * Copyright (C) 2026 Damien (github.com/Damien0505)
+ *
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
+ * details.  You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /* Clock, GPIO, SPI1 and a cycle-counter time base for the boot selector.
  * Clock tree matches NANOVNA_STM32_F303/mcuconf.h: HSE 8 MHz, PREDIV 1,
  * PLLMUL 9 -> SYSCLK 72 MHz, AHB 72, APB1 36, APB2 72 (so SPI1 is 72 MHz). */

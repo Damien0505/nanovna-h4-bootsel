@@ -1,3 +1,18 @@
+/*
+ * nanovna-h4-bootsel -- SD-card firmware selector for the NanoVNA-H4.
+ * Copyright (C) 2026 Damien (github.com/Damien0505)
+ *
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
+ * details.  You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
 /* 6x8 console font: 96 glyphs for ASCII 0x20..0x7F, 5 columns each
  * plus one column of spacing added at draw time. 480 bytes of flash. */
 #include <stdint.h>

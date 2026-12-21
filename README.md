@@ -348,6 +348,16 @@ this is a derivative work and carries the same licence:
 - `bootsel/loader/sd.c` is a port of the SD section of NanoVNA-D's `lcd.c`
 - `bootsel/loader/flashprog.c` derives from `NANOVNA_STM32_F303/flash.c`
 - `bootsel/loader/lcd.c` uses NanoVNA-D's ST7796S init sequence verbatim
+- `bootsel/loader/board.h` takes its pin names from
+  `NANOVNA_STM32_F303/board.h`
+
+Each of those four carries the upstream copyright in its own header, and every
+other file in `bootsel/` that is this project's own work carries the GPLv3
+notice. The rest is written for this repository: the loader's `main.c`,
+`hal.c`, `startup.c`, the flash-state and menu logic, the emulator in
+`bootsel/sim/`, and the tooling in `bootsel/tools/`. The 5x7 console font in
+`font6x8.c` is the conventional public-domain ASCII bitmap and is **not** taken
+from NanoVNA-D, whose own `Font5x7.c` uses different glyph data.
 
 `bootsel/loader/fatfs/` is [FatFs](http://elm-chan.org/fsw/ff/) R0.14b,
 Copyright (C) 2021 ChaN, under its own permissive licence, which is retained in

@@ -1,3 +1,22 @@
+/*
+ * nanovna-h4-bootsel -- SD-card firmware selector for the NanoVNA-H4.
+ * Copyright (C) 2026 Damien (github.com/Damien0505)
+ *
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+ * FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more
+ * details.  You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ *
+ * Pin names taken from NANOVNA_STM32_F303/board.h in NanoVNA-D.
+ * NanoVNA-D is Copyright (C) 2019-2024 Dmitry (DiSlord) and
+ * 2016-2019 TAKAHASHI Tomohiro (TTRFTECH), GPL-3.0-or-later.
+ */
 /* NanoVNA-H4 (STM32F303CCT6) pin map and flash layout, for the boot selector.
  * Pin names taken from NANOVNA_STM32_F303/board.h in the NanoVNA-D tree. */
 #ifndef BOARD_H
