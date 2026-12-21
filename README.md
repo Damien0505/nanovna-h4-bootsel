@@ -24,7 +24,13 @@ stage-and-reflash loader, not execute-in-place multiboot:
 ```
 
 A normal power-on costs nothing: the loader CRC-checks the slot against its
-state page and jumps, without reading the card or lighting the panel. Changing
+state page and jumps, without reading the card or lighting the panel. That
+check and the jump happen **before the loader configures anything** -- before
+the PLL, before SPI -- so the firmware is entered from a chip in its reset
+state, which is what it expects and what `__early_init` is written for.
+Choosing a firmware from the menu writes the state page and then resets the
+board, so that handover goes the same way: there is one path into a firmware,
+not two. Changing
 firmware takes about 5-7 seconds and carries that firmware's calibration data
 to and from the card, so each one keeps its own calibrations.
 
@@ -33,7 +39,7 @@ to and from the card, so each one keeps its own calibrations.
 | held at power-on | what happens |
 |---|---|
 | nothing | fast path: CRC-check the slot and jump straight into the firmware |
-| jog **left or right** | the menu |
+| jog **left or right** | the menu (hold it as you switch on; the window is ~180 ms) |
 | jog **centre** pressed in | hand over to the STM32 ROM bootloader (DFU) |
 
 The centre press is deliberately *not* a way into the menu. It is the loader's
