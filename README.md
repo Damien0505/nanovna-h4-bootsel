@@ -7,8 +7,12 @@ microSD card, instead of reflashing from a PC each time. Targets
 the `DMTD` branch) and
 [DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick).
 
-**Status: not yet run on hardware.** The design is verified on paper and in an
-emulator; the device is in transit. Nothing here has touched a real H4.
+**Status: working on hardware.** Confirmed on a NanoVNA-h4_4.3_MS on
+21 December 2026 -- all three firmwares boot and sweep from the SD card, the
+menu and the fast path both work, and **a NanoVNA-D calibration survived
+switching to another firmware and back**, which is the claim the whole design
+rests on. Every bug found on the way, including the ones whose fixes were
+wrong first, is written up in [bootsel/RESULTS.md](bootsel/RESULTS.md).
 
 ## How it works, and what it cannot do
 
@@ -163,11 +167,19 @@ reports success without rebuilding and you silently verify the old binary.
 
 ## First steps on real hardware
 
-**Status, 21 December 2026: Stages 0 and 1 are done and passed on a real
-device.** Stage 1 failed first time and the cause is written up in
-[bootsel/RESULTS.md](bootsel/RESULTS.md) -- it was `CORTEX_VTOR_INIT`, and the
-fix is now part of `relink.sh`. Stages 2 and 3 are still untried, because they
-need the SD card populated and the card was in the device at the time.
+**Status, 21 December 2026: all four stages done and passed on a real device.**
+Several of them failed first time; the causes and the fixes are in
+[bootsel/RESULTS.md](bootsel/RESULTS.md), including two fixes that were
+themselves wrong. The three that would cost someone else the most time:
+`CORTEX_VTOR_INIT` (now in `relink.sh`), the jog switch closing to VCC rather
+than ground, and the loader needing to hand over from reset state rather than
+configuring the chip and then winding it back.
+
+If a firmware misbehaves under the loader, **the first test is to flash
+`bootsel/trampoline/trampoline.bin` over `0x08000000` and leave the slot
+alone**: 44 bytes, and it separates "the relink is wrong" from "the loader's
+handover is wrong" in a single write. That one test is what eventually found
+the last bug, after two rounds of theorising that did not.
 
 Work up in stages so that when something breaks you know which part broke, and
 verify the escape hatch **before** you need it.
@@ -262,7 +274,7 @@ With the fix, all of this was confirmed on hardware:
 |---|---|---|
 | NanoVNA-D 1.2.52 | 90,208 B | boots, sweeps, survives reset via the trampoline |
 | DipStick DT-1.09 | 144,344 B | boots, sweeps, survives reset via the trampoline |
-| tinyPFA | 96,616 B | built, emulator-clean, not yet flashed |
+| tinyPFA | 96,616 B | boots and sweeps, on USB and on battery |
 
 "Sweeps" means real data, not just enumeration: NanoVNA-D returned 401 of 401
 non-zero S11 points with |S11| 0.54-0.74 and smoothly rotating phase, which is

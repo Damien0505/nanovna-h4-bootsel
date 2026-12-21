@@ -285,7 +285,8 @@ With the fix, on hardware:
 |---|---|---|
 | NanoVNA-D 1.2.52 | 90,208 B | boots, sweeps, survives reset through the trampoline |
 | DipStick DT-1.09 | 144,344 B | boots, sweeps, survives reset through the trampoline |
-| tinyPFA | 96,616 B | built and emulator-clean; not yet flashed |
+| tinyPFA | 96,616 B | built and emulator-clean; not yet flashed *(flashed later
+the same day -- see Stage 2 below)* |
 
 NanoVNA-D was confirmed by build timestamp (`Dec 21 2026 - 10:29:53`,
 distinguishing it from the unrelinked control built at 10:20:04), then

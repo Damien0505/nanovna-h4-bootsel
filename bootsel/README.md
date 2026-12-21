@@ -43,5 +43,7 @@ would report success without rebuilding.
 
 ## Status
 
-Relink verified for all three. **Nothing has been flashed to hardware** — the
-device is still in transit, and the loader itself is not written yet.
+Relink verified for all three, and **all three run on hardware**: confirmed on a
+NanoVNA-h4_4.3_MS on 21 December 2026, booting from the SD card via the loader,
+on USB and on battery. A NanoVNA-D calibration survived switching firmware and
+back. See [RESULTS.md](RESULTS.md) for what broke on the way and why.
