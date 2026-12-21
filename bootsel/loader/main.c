@@ -525,15 +525,28 @@ void loader_main(void) {
     const bool have_state = state_valid(st);
     const bool forced = held_at_boot();
 
+    /* Light the panel before anything else, including on the fast path.
+     *
+     * Found on hardware: tinyPFA came up with a dark screen on battery, and
+     * plugging USB in lit it -- and it then STAYED lit after USB was removed.
+     * That is the LED boost converter needing a stiffer rail to start than to
+     * keep running.  tinyPFA evidently sets a brightness low enough that it
+     * will not self-start from the cell, where NanoVNA-D and DipStick do.
+     *
+     * Starting the converter here fixes it for every firmware, because by the
+     * time the application writes its own DAC value the converter is already
+     * oscillating.  It costs a fast-path boot nothing: the application lights
+     * the panel about 100 ms later anyway, so there is no visible blink -- and
+     * it means the screen confirms the board is alive even if the application
+     * never gets that far. */
+    backlight_init();
+
     /* Fast path: a known-good slot and nobody asking for the menu. */
     if (have_state && !forced &&
         crc32_mem((const void *)APP_BASE_ADDR, st->image_len) == st->image_crc) {
         jump_to_app();
     }
 
-    /* Light the panel only now: the fast path above jumps straight into the
-     * firmware, which sets its own brightness, so a normal boot never blinks. */
-    backlight_init();
     lcd_init();
     screen("BOOT SELECTOR");
     lcd_text(MARGIN, BODY_Y, "reading card", C_WHITE, C_BLACK, 3);

@@ -87,7 +87,11 @@ def t_fast_path(prev_flash, fw):
     check("did not erase anything", h.erases == 0, "%d pages" % h.erases)
     check("did not program anything", h.programs == 0, "%d" % h.programs)
     check("never lit the panel", len(h.lcd.cmds) == 0, "%d cmds" % len(h.lcd.cmds))
-    check("never turned the backlight on", h.backlight is None,
+    # The panel is deliberately lit even on the fast path: the LED boost
+    # converter needs a stiffer rail to start than to keep running, and
+    # tinyPFA's own brightness will not self-start it from the battery.
+    # Drawing nothing is the point here, lighting nothing is not.
+    check("backlight started for the application", h.backlight == 3010,
           str(h.backlight))
 
 

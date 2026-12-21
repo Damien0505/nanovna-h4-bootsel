@@ -448,3 +448,68 @@ exactly how the reintroduced bug behaved when testing point 2.
 | hardware: fast path | pass, no menu, no card read |
 | hardware: relinked tinyPFA from the menu | pass, build 10:47:44 |
 | hardware: centre press -> DFU | pass, DFU enumerated, no serial port |
+
+## Stage 3 and the tinyPFA dark screen -- 21 December 2026
+
+**Calibration survives a round trip.** Calibrated NanoVNA-D, switched away,
+switched back, and the calibration returned intact. That was the design's one
+remaining load-bearing claim with no hardware evidence, and the settings
+save/restore path is what it rests on.
+
+### tinyPFA came up dark on battery
+
+Symptom: with the loader taking the fast path into tinyPFA, nothing on the
+display on battery. Plug USB in and it lights -- and **it stays lit after USB
+is unplugged again**. NanoVNA-D and DipStick are fine on battery.
+
+That last detail is the diagnosis. Software driving the panel dark and then
+being rescued by a USB event cannot explain a backlight that persists once
+USB is removed; nothing writes the DAC on a USB unplug. It is the LED boost
+converter needing a stiffer rail to *start* than to keep *running*. USB gives
+it that; the cell does not. tinyPFA evidently asks for a brightness low enough
+to sit below the start threshold, where the other two do not.
+
+Ruled out along the way:
+
+- **Not a flat battery.** `vbat` reads 4194 mV -- though note that was
+  measured with USB connected, so it is the charger's constant-voltage limit
+  rather than the cell's own health, and is weaker evidence than it looks.
+- **Not a missing brightness call.** tinyPFA defines `__LCD_BRIGHTNESS__`,
+  calls `dac_init()`, and `ui_init()` ends with
+  `lcd_setBrightness(config._brightness)`. No USB gating anywhere in the boot
+  path.
+- **Not cross-firmware backup corruption.** This was a real suspicion and
+  worth recording: `update_backup_data()` packs brightness into *RTC backup
+  registers*, which survive both a power cycle and a reflash, and which the
+  loader does not manage. The only validity guard on restore is
+  `if (bk.v != 0)` -- no checksum. So an incoming firmware reads the outgoing
+  one's bits with its own field layout. Checked all three: the `backup_0`
+  layouts are byte-identical (`points:9, bw:9, id:4, leveler:3,
+  brightness:7`), so brightness transfers faithfully. **The hazard is still
+  real for any fork that changes that layout**, and the loader's
+  flash-settings save/restore does nothing about it.
+
+### Fix: the loader starts the converter before handing over
+
+`backlight_init()` now runs *before* the fast-path jump, not after it. Once
+the converter is oscillating the application's own DAC value keeps it going,
+whatever that value is -- which is exactly what the "stays lit after unplug"
+behaviour demonstrates.
+
+This costs a fast-path boot nothing: the application lights the panel about
+100 ms later anyway, so there is no visible blink. It also means the screen
+confirms the board is alive even when the application never gets that far --
+which would have made the Stage 1 and Stage 2 failures quicker to tell apart,
+since "backlight on, nothing drawn" and "no backlight at all" were the two
+symptoms that distinguished them.
+
+Honest about what this is: a fix at the loader level for something whose root
+cause is tinyPFA's brightness value against this panel's start threshold. It
+is the right place for it anyway -- it fixes every firmware at once, including
+any future one with the same habit -- but it does not change tinyPFA's own
+setting, and raising that in tinyPFA's CONFIG -> BRIGHTNESS menu and saving
+would address the cause directly.
+
+The fast-path test previously asserted the backlight stays *off*; it now
+asserts it is started. The DFU escape hatch still asserts nothing is lit,
+because that path returns before `backlight_init()`.
