@@ -101,6 +101,17 @@ void gpio_init(void) {
  * loader draws a perfectly good screen onto an unlit panel and looks dead --
  * which is exactly how it presented on hardware the first time.  The emulator
  * cannot catch it: it models the display controller, not the lamp. */
+/* Just enough to read the jog switch, and nothing else.  Called on the fast
+ * path before clock_init(), so it must not assume 72 MHz or any peripheral
+ * beyond GPIOA -- which is available straight out of reset. */
+void jog_input_init(void) {
+    RCC->AHBENR |= RCC_AHBENR_GPIOAEN;
+    pin_mode(GPIOA, PIN_BUTTON, MODE_IN, PUPD_DOWN, 0);
+    pin_mode(GPIOA, PIN_LEVER1, MODE_IN, PUPD_DOWN, 0);
+    pin_mode(GPIOA, PIN_PUSH,   MODE_IN, PUPD_DOWN, 0);
+    pin_mode(GPIOA, PIN_LEVER2, MODE_IN, PUPD_DOWN, 0);
+}
+
 void backlight_init(void) {
     pin_mode(GPIOA, PIN_LCD_BL, MODE_ANA, PUPD_NONE, 0);
     RCC->APB1ENR |= RCC_APB1ENR_DAC1EN;

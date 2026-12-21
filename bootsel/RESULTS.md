@@ -527,3 +527,94 @@ would address the cause directly.
 The fast-path test previously asserted the backlight stays *off*; it now
 asserts it is started. The DFU escape hatch still asserts nothing is lit,
 because that path returns before `backlight_init()`.
+
+## The real cause: the loader's teardown, not the relink -- 21 December 2026
+
+The tinyPFA dark-screen hunt ended somewhere other than where it started, via
+one decisive observation from the user: **before the loader was installed,
+tinyPFA started fine on battery.**
+
+That reframed everything. Same firmware, same load, so brownout was out, and
+the cause was something we introduced -- either the relink or the loader.
+
+### Separating the two, with a 44-byte write
+
+The app slot already held relinked tinyPFA, so replacing only the loader at
+0x08000000 with the Stage 1 trampoline left the *same image in the same slot*
+with the loader's handover removed. Nothing else changed.
+
+Result: **relinked tinyPFA boots fine on battery from the trampoline.** The
+relink is innocent; `jump_to_app()` was at fault.
+
+This is the cheapest experiment in the whole bring-up and it should have come
+much earlier. Two rounds were spent on backlight theories before it.
+
+### The fix: stop needing a teardown
+
+`jump_to_app()` carried about forty lines undoing the loader's own setup --
+SPI reset, GPIO and AFR back to reset values, peripheral clocks cleared, the
+clock tree wound from 72 MHz PLL back to HSI, flash latency restored, cycle
+counter stopped. All of it existed because the loader configured everything
+*before* deciding whether to hand over.
+
+So the fast path now runs **before `clock_init()`**. It needs only flash reads
+for the CRC and GPIOA for the levers, both available straight out of reset, so
+the application is entered from a chip in its reset state -- which is exactly
+what the trampoline does, and the trampoline is the only handover proven on
+hardware for all three firmwares. `jump_to_app()` is now VTOR, MSP, branch.
+
+The menu path no longer jumps at all: after writing the state page it calls
+`NVIC_SystemReset()` and the fast path performs the handover on the way back
+up. There is now **one** handover in the loader rather than two, so the rarely
+exercised one cannot drift from the proven one.
+
+Confirmed on hardware: tinyPFA boots on battery.
+
+### What was NOT established
+
+Which register in the old teardown actually broke tinyPFA is still unknown.
+The teardown was eliminated rather than bisected, because bisecting needed a
+user-in-the-loop battery test per iteration and the structural fix was
+available immediately. Candidates never ruled out individually: stopping and
+restarting HSE (a crystal restarted from warm may settle differently from one
+started cold, and the supply ramp differs on battery), clearing the GPIO and
+peripheral clocks, and `__disable_irq()` -- though ChibiOS does clear PRIMASK
+in `chcore_v7m.h`, so that last one is unlikely.
+
+It is worth being clear that "fixed by construction" is not the same as
+"understood". If a future firmware misbehaves through the loader, the reset-
+state handover is no longer a suspect, but the reason the old one failed would
+still have to be worked out.
+
+### Two wrong turns on the way, recorded deliberately
+
+1. **Backlight pre-lighting.** Lit the panel before the fast-path jump, on the
+   theory that the LED boost converter needed a stiffer rail to start than to
+   keep running. It changed nothing, for a reason that had nothing to do with
+   the theory: `jump_to_app()` cleared `DAC1EN` and returned PA5 to a digital
+   input, so the fix was never exercised. After fixing that, it *still* could
+   not work -- ChibiOS's `hal_lld_init()` does `rccResetAPB1(0xFFFFFFFF)`,
+   which resets DAC1 in every application before its `ui_init()` sets the
+   brightness. The loader cannot hand a lit lamp to an application at all.
+   Reverted on the fast path; kept for the menu path, where it is needed.
+
+2. **Brightness.** Spent a round on the theory that tinyPFA asked for a
+   brightness too low to start the converter. It reads 70%, identical to
+   NanoVNA-D and DipStick. All three write DAC 3010.
+
+Both were plausible, both fitted the evidence available at the time, and both
+were wrong. The observation that settled it -- "it worked before the loader" --
+was available much earlier and was not asked for.
+
+### Costs of the restructure
+
+| | before | after |
+|---|---|---|
+| fast-path CRC | at 72 MHz | at 8 MHz, ~150 ms slower |
+| menu hold window | 20 ms | ~180 ms (delay_ms is calibrated for 72 MHz) |
+| switching firmware | jumps directly | reboots first, ~1 s longer |
+| handovers in the loader | 2 | 1 |
+| loader size | 11,536 B | 11,472 B |
+
+The wider hold window is an accidental improvement: 20 ms was tight enough
+that the gesture had to be held before power-on to catch it at all.

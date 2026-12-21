@@ -185,50 +185,24 @@ static bool write_state(const entry_t *e, uint32_t len, uint32_t crc) {
 /* ------------------------------------------------------- jump to app */
 
 __attribute__((noreturn))
+/* The handover, and deliberately almost nothing.
+ *
+ * This is only ever reached from the fast path, which runs before
+ * clock_init(), so the chip is still as reset left it: HSI, PLL off, no
+ * peripheral enabled, interrupts enabled.  That is precisely the state the
+ * 44-byte trampoline hands over in, and the applications' __early_init calls
+ * ChibiOS stm32_clock_init(), which configures HSE and the PLL from scratch
+ * and expects to find them untouched.
+ *
+ * There used to be forty lines of teardown here -- SPI reset, GPIO and AFR
+ * back to reset values, peripheral clocks cleared, the clock tree wound back
+ * to HSI, flash latency restored, the cycle counter stopped.  All of it
+ * existed to undo work this function no longer does.  Relinked tinyPFA
+ * booted from the trampoline on battery and came up dark from that teardown,
+ * same image and same cell, and the fix was to stop needing it. */
 static void jump_to_app(void) {
     const uint32_t *v = (const uint32_t *)APP_BASE_ADDR;
     const uint32_t msp = v[0], entry = v[1];
-
-    /* Hand over a machine that looks like it just came out of reset. The
-     * applications' __early_init calls ChibiOS stm32_clock_init, which
-     * configures HSE and the PLL from scratch and does not expect to find
-     * them already running -- the same reason tinyPFA's ROM DFU handoff
-     * winds the clock tree back to HSI before jumping. */
-    __disable_irq();
-
-    SPI1->CR1 = 0;
-    RCC->APB2RSTR |=  RCC_APB2RSTR_SPI1RST;
-    RCC->APB2RSTR &= ~RCC_APB2RSTR_SPI1RST;
-
-    /* Reset values, except PA5: it must stay analog so DAC1 ch2 keeps driving
-     * the backlight across the handover.  Putting it back to a digital input
-     * drops the lamp, which is the whole point of lighting it above. */
-    GPIOA->MODER = 0xA8000000U | (3U << (PIN_LCD_BL * 2));
-    GPIOB->MODER = 0x00000280U;
-    GPIOA->PUPDR = 0x64000000U;
-    GPIOB->PUPDR = 0x00000100U;
-    GPIOA->AFR[0] = GPIOA->AFR[1] = 0;
-    GPIOB->AFR[0] = GPIOB->AFR[1] = 0;
-
-    RCC->APB2ENR = 0;
-    /* Keep DAC1 clocked for the same reason: clearing DAC1EN stops the DAC
-     * driving PA5, so the backlight goes out between here and the point where
-     * the application's own ui_init() sets it.  The application re-enables it
-     * in dac_init() regardless, so leaving it on costs nothing. */
-    RCC->APB1ENR = RCC_APB1ENR_DAC1EN;
-    RCC->AHBENR  = RCC_AHBENR_FLITFEN | RCC_AHBENR_SRAMEN;
-
-    RCC->CR |= RCC_CR_HSION;                     /* back to HSI, PLL off */
-    while (!(RCC->CR & RCC_CR_HSIRDY)) { }
-    RCC->CFGR &= ~RCC_CFGR_SW;
-    while ((RCC->CFGR & RCC_CFGR_SWS) != RCC_CFGR_SWS_HSI) { }
-    RCC->CR &= ~(RCC_CR_PLLON | RCC_CR_HSEON);
-    while (RCC->CR & RCC_CR_PLLRDY) { }
-    RCC->CFGR  = 0;
-    RCC->CFGR2 = 0;
-    FLASH->ACR = FLASH_ACR_LATENCY_0;
-
-    DWT->CTRL &= ~DWT_CTRL_CYCCNTENA_Msk;
 
     SCB->VTOR = APP_BASE_ADDR;
     __DSB();
@@ -524,36 +498,44 @@ static void enter_rom_dfu_if_held(void) {
 
 void loader_main(void) {
     enter_rom_dfu_if_held();
-    clock_init();
-    gpio_init();
-    spi_init();
+
+    /* The fast path runs here, BEFORE clock_init(), so the application is
+     * entered from a chip still in its reset state: HSI, no PLL, no
+     * peripheral enabled, nothing to undo.  That is exactly the handover the
+     * 44-byte trampoline performs, and the trampoline is the only handover
+     * proven on hardware for all three firmwares.
+     *
+     * Found the hard way: the old order configured HSE, the PLL, SPI and the
+     * GPIOs first and then tried to wind all of it back in jump_to_app().
+     * Relinked tinyPFA booted from the trampoline on battery but came up dark
+     * from the loader -- same image, same slot, same cell.  Rather than hunt
+     * for which register in the teardown mattered, there is now no teardown:
+     * the fast path never configures anything in the first place.
+     *
+     * It needs only flash reads for the CRC and GPIOA for the levers, both of
+     * which work at reset.  The CRC costs longer at 8 MHz than at 72, but it
+     * is a one-off ~150 ms and it buys a handover that cannot drift from the
+     * one that is known to work. */
+    jog_input_init();
 
     const state_t *st = live_state();
     const bool have_state = state_valid(st);
     const bool forced = held_at_boot();
 
-    /* Light the panel before anything else, including on the fast path.
-     *
-     * Found on hardware: tinyPFA came up with a dark screen on battery, and
-     * plugging USB in lit it -- and it then STAYED lit after USB was removed.
-     * That is the LED boost converter needing a stiffer rail to start than to
-     * keep running.  tinyPFA evidently sets a brightness low enough that it
-     * will not self-start from the cell, where NanoVNA-D and DipStick do.
-     *
-     * Starting the converter here fixes it for every firmware, because by the
-     * time the application writes its own DAC value the converter is already
-     * oscillating.  It costs a fast-path boot nothing: the application lights
-     * the panel about 100 ms later anyway, so there is no visible blink -- and
-     * it means the screen confirms the board is alive even if the application
-     * never gets that far. */
-    backlight_init();
-
-    /* Fast path: a known-good slot and nobody asking for the menu. */
     if (have_state && !forced &&
         crc32_mem((const void *)APP_BASE_ADDR, st->image_len) == st->image_crc) {
         jump_to_app();
     }
 
+    clock_init();
+    gpio_init();
+    spi_init();
+
+    /* Only the menu path lights the panel.  It cannot be handed to an
+     * application in any case: ChibiOS hal_lld_init() does
+     * rccResetAPB1(0xFFFFFFFF), which resets DAC1 and drops the lamp before
+     * the application's own ui_init() sets it. */
+    backlight_init();
     lcd_init();
     screen("BOOT SELECTOR");
     lcd_text(MARGIN, BODY_Y, "reading card", C_WHITE, C_BLACK, 3);
@@ -595,5 +577,12 @@ void loader_main(void) {
     screen("STARTING");
     lcd_text(MARGIN, BODY_Y, e->name, C_GREEN, C_BLACK, 3);
     delay_ms(400);
-    jump_to_app();
+
+    /* Reset rather than jump.  The state page is written, so the fast path
+     * above will enter the application on the way back up -- from reset
+     * state, through the one handover that is known good.  This is what keeps
+     * the menu path and the fast path from being two different handovers, one
+     * of which gets far less testing. */
+    NVIC_SystemReset();
+    for (;;) { }
 }

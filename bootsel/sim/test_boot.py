@@ -46,7 +46,11 @@ def t_fresh_install():
     r = Run(card, MENU_THEN_PICK, label="fresh install").go().report()
     h = r.h
     check("no die()", r.died is None, repr(r.died))
-    check("jumped to the app", h.app_entered)
+    # After a flash the loader resets instead of jumping, so that the menu
+    # path and the fast path share one handover.  t_fast_path() runs on the
+    # flash this leaves behind and is what proves the application is entered.
+    check("requested a system reset", h.reset_requested)
+    check("did not jump directly", not h.app_entered)
     # A drawn screen on an unlit panel looks identical to a dead board; that
     # is how the first hardware boot of the loader presented.  PA5 is DAC1
     # channel 2, so "did it draw?" and "is it visible?" are separate questions.
@@ -54,7 +58,6 @@ def t_fresh_install():
           "DAC ch2 never written with EN2 set")
     check("backlight at firmware default", h.backlight == 3010,
           str(h.backlight))
-    check("VTOR set to app base", h.vtor == APP_BASE, hex(h.vtor))
     check("slot holds the image byte for byte",
           bytes(h.flash[0x4000:0x4000 + len(fw)]) == fw)
     check("no program errors", h.pg_errors == 0, str(h.pg_errors))
@@ -87,11 +90,10 @@ def t_fast_path(prev_flash, fw):
     check("did not erase anything", h.erases == 0, "%d pages" % h.erases)
     check("did not program anything", h.programs == 0, "%d" % h.programs)
     check("never lit the panel", len(h.lcd.cmds) == 0, "%d cmds" % len(h.lcd.cmds))
-    # The panel is deliberately lit even on the fast path: the LED boost
-    # converter needs a stiffer rail to start than to keep running, and
-    # tinyPFA's own brightness will not self-start it from the battery.
-    # Drawing nothing is the point here, lighting nothing is not.
-    check("backlight started for the application", h.backlight == 3010,
+    # Nothing is lit on the fast path, and nothing can be: ChibiOS's
+    # hal_lld_init() does rccResetAPB1(0xFFFFFFFF), which resets DAC1 and
+    # drops the lamp before the application's ui_init() sets it.
+    check("never turned the backlight on", h.backlight is None,
           str(h.backlight))
 
 
@@ -109,9 +111,10 @@ def t_corrupt_slot(prev_flash, fw):
     h = r.h
     check("no die()", r.died is None, repr(r.died))
     check("noticed and re-read the card", h.sd.reads > 0)
+    check("requested a system reset", h.reset_requested)
     check("reflashed", h.programs > 0)
     check("slot repaired", bytes(h.flash[0x4000:0x4000 + len(fw)]) == fw)
-    check("jumped to the app", h.app_entered)
+    check("requested a system reset", h.reset_requested)
 
 
 def t_no_index():
@@ -135,7 +138,7 @@ def t_bad_index_lines():
     r = Run(card, MENU_THEN_PICK, label="messy index").go().report()
     h = r.h
     check("no die()", r.died is None, repr(r.died))
-    check("jumped to the app", h.app_entered)
+    check("requested a system reset", h.reset_requested)
     st = parse_state(h.flash)
     check("picked the one valid entry", st["name"] == "Good", st["name"])
     check("rejected the out-of-range line", st["set_start"] == 0x08023800,

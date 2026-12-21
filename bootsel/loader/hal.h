@@ -14,6 +14,7 @@
 
 void     clock_init(void);
 void     gpio_init(void);
+void     jog_input_init(void);
 void     backlight_init(void);
 void     spi_init(void);
 void     spi_set_speed(uint32_t br);

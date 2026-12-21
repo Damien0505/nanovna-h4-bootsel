@@ -234,6 +234,7 @@ class H4:
         self.blocks = 0
         self.dac = {}
         self.rom_entered = False
+        self.reset_requested = False
         self.backlight = None      # DHR12R2 value, None if never lit
 
         for base, size in ((FLASH_R, 0x400), (RCC_R, 0x400),
@@ -479,6 +480,13 @@ class H4:
             self.cyccnt = value
         elif addr == 0xE000ED08:
             self.vtor = value
+        elif addr == 0xE000ED0C:                   # AIRCR
+            # NVIC_SystemReset(): VECTKEY 0x05FA + SYSRESETREQ.  The loader
+            # uses this instead of jumping after a flash, so that the menu
+            # path and the fast path share one handover.
+            if (value >> 16) == 0x05FA and (value & (1 << 2)):
+                self.reset_requested = True
+                uc.emu_stop()
 
     # ------------------------------------------------------------------ run
     def run(self, max_instr=2_000_000_000):
@@ -488,6 +496,10 @@ class H4:
             self.uc.emu_start(pc | 1, 0, 0, max_instr)
             if self.app_entered:
                 return "jumped to app at 0x%08X" % self.app_pc
+            if self.reset_requested:
+                return "requested a system reset"
+            if self.rom_entered:
+                return "entered the ROM bootloader"
             return "halted at pc=0x%08X (instruction budget or stop)" % \
                    self.uc.reg_read(UC_ARM_REG_PC)
         except UcError as e:
