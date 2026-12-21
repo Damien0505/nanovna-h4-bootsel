@@ -378,6 +378,15 @@ class H4:
             self.spi[offset] = value
             return
 
+        if base == RCC_R and offset == 0x1C:       # APB1ENR
+            # DAC1EN is bit 29.  Clearing it stops the DAC driving PA5, so the
+            # panel goes dark however recently DHR12R2 was written -- the exact
+            # trap the loader's own handover fell into.
+            if not (value & (1 << 29)):
+                self.backlight = None
+            self.rcc[offset] = value
+            return
+
         if base == DAC_R:
             self.dac[offset] = value
             # DHR12R2 drives PA5.  Only count it as lit if channel 2 is

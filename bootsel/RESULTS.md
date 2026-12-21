@@ -503,8 +503,22 @@ which would have made the Stage 1 and Stage 2 failures quicker to tell apart,
 since "backlight on, nothing drawn" and "no backlight at all" were the two
 symptoms that distinguished them.
 
+**Correction, same evening: tinyPFA's brightness reads 70%, identical to the
+other two.** So the brightness theory is wrong -- all three write DAC 3010.
+And the first attempt at the loader-side fix did nothing on hardware, for a
+reason that had nothing to do with tinyPFA: `jump_to_app()` does
+`RCC->APB1ENR = 0`, which clears `DAC1EN`, and `GPIOA->MODER = 0xA8000000`,
+which returns PA5 to a digital input. The loader lit the panel and then
+switched it off again microseconds later, before the application started. The
+fix was never actually exercised.
+
+The handover now preserves both -- `RCC->APB1ENR = RCC_APB1ENR_DAC1EN` and PA5
+left analog -- and the emulator models `DAC1EN` being cleared as the panel
+going dark, so this class is caught. Verified by reintroducing
+`RCC->APB1ENR = 0`: the fast-path check fails with `backlight ... None`.
+
 Honest about what this is: a fix at the loader level for something whose root
-cause is tinyPFA's brightness value against this panel's start threshold. It
+cause is not yet identified. It
 is the right place for it anyway -- it fixes every firmware at once, including
 any future one with the same habit -- but it does not change tinyPFA's own
 setting, and raising that in tinyPFA's CONFIG -> BRIGHTNESS menu and saving

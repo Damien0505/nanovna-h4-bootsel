@@ -200,7 +200,10 @@ static void jump_to_app(void) {
     RCC->APB2RSTR |=  RCC_APB2RSTR_SPI1RST;
     RCC->APB2RSTR &= ~RCC_APB2RSTR_SPI1RST;
 
-    GPIOA->MODER = 0xA8000000U;      /* reset values: PA13/14/15 = SWD/JTAG */
+    /* Reset values, except PA5: it must stay analog so DAC1 ch2 keeps driving
+     * the backlight across the handover.  Putting it back to a digital input
+     * drops the lamp, which is the whole point of lighting it above. */
+    GPIOA->MODER = 0xA8000000U | (3U << (PIN_LCD_BL * 2));
     GPIOB->MODER = 0x00000280U;
     GPIOA->PUPDR = 0x64000000U;
     GPIOB->PUPDR = 0x00000100U;
@@ -208,7 +211,11 @@ static void jump_to_app(void) {
     GPIOB->AFR[0] = GPIOB->AFR[1] = 0;
 
     RCC->APB2ENR = 0;
-    RCC->APB1ENR = 0;
+    /* Keep DAC1 clocked for the same reason: clearing DAC1EN stops the DAC
+     * driving PA5, so the backlight goes out between here and the point where
+     * the application's own ui_init() sets it.  The application re-enables it
+     * in dac_init() regardless, so leaving it on costs nothing. */
+    RCC->APB1ENR = RCC_APB1ENR_DAC1EN;
     RCC->AHBENR  = RCC_AHBENR_FLITFEN | RCC_AHBENR_SRAMEN;
 
     RCC->CR |= RCC_CR_HSION;                     /* back to HSI, PLL off */
