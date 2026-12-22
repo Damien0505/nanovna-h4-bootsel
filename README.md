@@ -13,6 +13,14 @@ and what is known broken, and [CONTRIBUTING.md](CONTRIBUTING.md) before opening
 a pull request. The loader draws its version in the top right of every screen;
 please quote it in bug reports.
 
+> **Tested on exactly one board.** Everything below was confirmed on a single
+> NanoVNA-h4_4.4_ZK. The H4 ships in several revisions (4.2, 4.3, 4.4) with
+> different synths and RF front ends, and none of the others has been tried.
+> If you run it, [please say how it went][testing] — board revision included.
+> That is the single most useful thing anyone can contribute right now.
+
+[testing]: https://github.com/Damien0505/nanovna-h4-bootsel/issues/1
+
 **Status: working on hardware.** Confirmed on a NanoVNA-h4_4.4_ZK, 21--22
 December 2026: **all four firmwares boot and sweep from the SD card**, and the
 menu and the fast path both work. **Calibration survives a switch away and
