@@ -1,10 +1,11 @@
 # NanoVNA-H4 SD-card boot selector — design
 
-Status: relink test PASSED for all three firmwares -- see RESULTS.md.
-Measured, not estimated: all three were built here with Arm GNU 14.2.
+Status: relink test PASSED for all four firmwares, and all four run on
+hardware -- see RESULTS.md.
+Measured, not estimated: all four were built here with Arm GNU 14.2.
 All addresses/sizes below were read out of the actual sources, not estimated.
 
-## Hardware facts (NanoVNA-H4, HW v4.3)
+## Hardware facts (NanoVNA-H4, HW v4.3/v4.4)
 
 | Item | Value |
 |---|---|
@@ -25,17 +26,29 @@ So no firmware can ever *run* from the card. Images must be copied into
 internal flash before they run. This is a **stage-and-reflash** loader,
 not an execute-in-place multiboot.
 
-## Current flash usage of the three firmwares
+## Current flash usage of the four firmwares
 
-Read from `NANOVNA_STM32_F303/STM32F303xC.ld` and `hardware.h` in each tree:
+Read from each tree's own board linker script and layout header -- which are not
+in the same place in every fork; see the note on tree shape below.
 
-| Firmware | code region (`flash0`) | settings region start | settings size | release .bin |
+| Firmware | code region (`flash0`) | settings region start | settings size | relinked .bin |
 |---|---|---|---|---|
-| NanoVNA-D v1.2.46 | 142 KB | `0x08023800` | 0x1C800 = 113.5 KB | 90,184 B |
-| tinyPFA (`erikkaashoek/NanoVNA-D` branch `DMTD`) | 142 KB | `0x08023800` | 0x1C800 = 113.5 KB | 96,596 B |
-| DipStick DT-1.08 | 182 KB | `0x0802D800` | 0x12800 = 74 KB | 144,320 B |
+| NanoVNA-D v1.2.52 | 142 KB | `0x08023800` | 0x1C800 = 113.5 KB | 90,208 B |
+| tinyPFA (`erikkaashoek/NanoVNA-D` branch `DMTD`) | 142 KB | `0x08023800` | 0x1C800 = 113.5 KB | 96,616 B |
+| DipStick DT-1.09 | 182 KB | `0x0802D800` | 0x12800 = 74 KB | 144,344 B |
+| NanoVNA-X 0.9.106 (ZK, `-Os`) | 114 KB | `0x0801C800` | 0x23800 = 142 KB | 98,076 B |
 
-DipStick is the size driver, 60% larger than NanoVNA-D.
+DipStick is the size driver in absolute terms, 60% larger than NanoVNA-D. But
+**NanoVNA-X is the tightest**: its settings region starts lowest, so it has only
+100,352 bytes of app space and uses 98,076 of them. It does not fit at all at
+the `-O2` upstream uses for F303.
+
+**Tree shape is not a constant either.** NanoVNA-D, tinyPFA and DipStick keep
+their board files in `NANOVNA_STM32_F303/` and their layout defines in
+`hardware.h` at the root. NanoVNA-X keeps them in `boards/STM32F303/` and
+`include/driver/stm32_peripherals.h`. The tooling locates both by content --
+the `STM32F303xC.ld` that has a `board.c` beside it, and the header that
+defines `FLASH_TOTAL_SIZE` -- rather than by path.
 
 Settings layout differs per firmware (`SAVE_PROP_CONFIG_SIZE` is 0x4000 for
 NanoVNA-D and tinyPFA, 0x2800 for DipStick, and DipStick adds a
@@ -45,9 +58,22 @@ this would make each one see the other's data as corrupt.
 
 ## Memory map
 
-A firmware's settings region is computed from the *top* of flash
-(`FLASH_START + FLASH_TOTAL_SIZE - SAVE_FULL_AREA_SIZE`), so it does **not**
-move when the code is relocated. Each firmware therefore keeps its own native
+A firmware's settings region is anchored to an absolute address, not to the end
+of its code, so it does **not** move when the code is relocated. *How* it is
+anchored varies by fork, and assuming otherwise was a real bug here:
+
+- NanoVNA-D, tinyPFA and DipStick pack it against the **top of flash**
+  (`FLASH_START + FLASH_TOTAL_SIZE - SAVE_FULL_AREA_SIZE`).
+- NanoVNA-X pins it to its own `FLASH_CALIBRATION_SECTOR_START`, which is
+  **28 KB below** where the top-anchored sum would put it, and keeps a separate
+  sweep-state page in the last page of flash.
+
+So the region's start is the **lowest address the firmware persists anything
+to**, and its length always runs to the top of flash. `fwinfo.py` is the single
+implementation; nothing should recompute this. Getting it too high destroys
+calibration slot 0 while leaving the higher slots and the config block intact,
+which reads as "calibration sometimes doesn't survive" and points nowhere near
+an address. Each firmware therefore keeps its own native
 settings layout and all 7 calibration slots; only the code moves.
 
 ```
@@ -139,9 +165,9 @@ This cost a full hardware debugging cycle to find (see RESULTS.md). Defining
 `CORTEX_VTOR_INIT` also makes each firmware self-sufficient: it holds the right
 vector table whether it was entered by the loader, by the trampoline, or
 directly by the ROM bootloader. `bootsel/sim/diag.py check` regression-tests
-all three.
+every firmware it knows about.
 
-All three firmwares are open source and are NanoVNA-D forks, so all three
+All four firmwares are open source and are NanoVNA-D forks, so all four
 take the same patch. A binary-only firmware could **not** be relocated —
 absolute addresses are fixed at link time — which is why tinyPFA's source
 mattering is load-bearing for this whole design.

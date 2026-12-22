@@ -7,6 +7,11 @@ microSD card, instead of reflashing from a PC each time. Targets
 the `DMTD` branch) and
 [DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick).
 
+**Version: `v0.1.0-alpha`** — see [CHANGELOG.md](CHANGELOG.md) for what works
+and what is known broken, and [CONTRIBUTING.md](CONTRIBUTING.md) before opening
+a pull request. The loader draws its version in the top right of every screen;
+please quote it in bug reports.
+
 **Status: working on hardware.** Confirmed on a NanoVNA-h4_4.4_ZK on
 21 December 2026 -- all three firmwares boot and sweep from the SD card, the
 menu and the fast path both work, and **a NanoVNA-D calibration survived
@@ -131,6 +136,8 @@ its state page and jumps without lighting the panel at all.
 | [bootsel/CARD-LAYOUT.md](bootsel/CARD-LAYOUT.md) | what goes on the SD card, and `INDEX.TXT` |
 | [bootsel/loader/README.md](bootsel/loader/README.md) | the loader: footprint, files, design notes |
 | [bootsel/sim/README.md](bootsel/sim/README.md) | the emulator: what is and is not modelled |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | how to build, test and contribute, and the rules that matter |
+| [CHANGELOG.md](CHANGELOG.md) | what changed per release, and what is known broken |
 
 ## What is in here
 

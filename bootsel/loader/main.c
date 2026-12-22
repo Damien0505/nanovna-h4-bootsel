@@ -105,9 +105,16 @@ static uint32_t parse_u32(const char *s, const char **endp) {
 /* Layout for the 480x320 panel. The first cut put everything in the top-left
  * third and left half the screen empty, which looks unfinished on a 4" display
  * held in the hand. Text is big enough to read at arm's length. */
+/* Bump this, CHANGELOG.md and the git tag together -- see CONTRIBUTING.md.
+ * It is drawn on every loader screen on purpose: a bug report that says
+ * "the menu looked like this" is worth little without knowing which loader
+ * drew it, and the loader is the one component a user cannot query over USB. */
+#define BOOTSEL_VERSION "v0.1.0-alpha"
+
 #define MARGIN      14
 #define TITLE_Y     14
 #define TITLE_SCALE 3
+#define VER_SCALE   2
 #define RULE_Y      52
 #define BODY_Y      78
 #define FOOTER_Y    296
@@ -122,6 +129,15 @@ static uint32_t parse_u32(const char *s, const char **endp) {
 static void screen(const char *title) {
     lcd_clear(C_BLACK);
     lcd_text(MARGIN, TITLE_Y, title, C_YELLOW, C_BLACK, TITLE_SCALE);
+
+    /* Right-aligned from the string's own length, so bumping the version
+     * cannot silently push it off the panel or into the title. */
+    int n = 0;
+    for (const char *v = BOOTSEL_VERSION; *v; v++) n++;
+    const int w = n * GLYPH_W * VER_SCALE;
+    lcd_text(LCD_W - MARGIN - w, TITLE_Y + 4, BOOTSEL_VERSION,
+             C_GREY, C_BLACK, VER_SCALE);
+
     lcd_fill(0, RULE_Y, LCD_W, 2, C_GREY);
 }
 
