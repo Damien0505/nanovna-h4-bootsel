@@ -903,3 +903,43 @@ failure mode is a silent jump into the ROM bootloader -- no display, no
 application, which looks like exactly the symptom being chased. It is not the
 cause here, but it was worth 16 bytes of stack to remove. `__stack_top__` is now
 `0x20009FF0`, with linker asserts covering both ends.
+
+## What each firmware actually keeps in its settings region -- 22 December 2026
+
+Prompted by a fair question: *what cal does tinyPFA have?* The honest answer
+turned out to be "almost none, and none you can reach", which matters because
+it changes what the calibration claim can say.
+
+| | cal types | `_cal_data` shape | reachable cal UI |
+|---|---|---|---|
+| NanoVNA-D | 5 (OPEN/SHORT/LOAD/ISOLN/THRU) | `[CAL_TYPE_COUNT][SWEEP_POINTS_MAX][2]` | yes |
+| DipStick | as NanoVNA-D | per sweep point | yes |
+| NanoVNA-X | as NanoVNA-D | per sweep point | yes |
+| **tinyPFA** | **1 (`CAL_LOAD`)** | **`[1][2][2]` -- four floats** | **no** |
+
+tinyPFA kept the struct field and dropped the sweep dimension: `CAL_TYPE_COUNT`
+is `1` and `_cal_data` is 16 bytes. More to the point, upstream comments out the
+whole route to it -- `CALIBRATE`, `RECALL`, `SAVE SETTINGS` and `MARKER` and
+`STIMULUS` are commented out of `menu_top`, and the `cal` shell command is
+commented out of the command table. `menu_cal` is still compiled; its only
+reference in `ui.c` is the dead line in `menu_top`.
+
+So there is no way to perform a calibration on tinyPFA from the device, and
+"calibration survived a switch" cannot be demonstrated on it. That is a
+property of the firmware, not a loader failure, and the status claims now say
+so rather than quietly listing three of four.
+
+**What the loader is still preserving for tinyPFA, and it is not nothing.**
+`save N` and `recall N` remain live over the USB shell, and `load_settings()`
+calls `caldata_recall()` at boot -- slot 0, or the slot id held in the RTC
+backup. So all 7 slots are real, written and read; they hold `properties_t`,
+which for tinyPFA is the measurement setup: frequencies, sweep points, trace
+and marker configuration, `tau`, `decimation`, `log_type`, `fft_mode`. Losing
+that region would lose every stored setup. There is a `TINYPFA.SET` of 116,736
+bytes on the test card, so the round trip demonstrably happens.
+
+Worth noting for anyone reading the sizes: tinyPFA's region is 116,736 bytes
+of which 114,688 is seven 16 KB slots, and `properties_t` is far smaller than a
+slot. Most of that region is erased space, which is exactly why
+`restore_settings()` skips chunks that are entirely `0xFF` -- it is the
+difference between about five seconds and well under one.

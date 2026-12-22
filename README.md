@@ -16,10 +16,11 @@ please quote it in bug reports.
 **Status: working on hardware.** Confirmed on a NanoVNA-h4_4.4_ZK, 21--22
 December 2026: **all four firmwares boot and sweep from the SD card**, and the
 menu and the fast path both work. **Calibration survives a switch away and
-back** on each of the three VNA firmwares -- NanoVNA-D, DipStick and
-NanoVNA-X -- which is the claim the whole design rests on. Every bug found on
-the way, including the ones whose fixes were wrong first, is written up in
-[bootsel/RESULTS.md](bootsel/RESULTS.md).
+back** on NanoVNA-D, DipStick and NanoVNA-X, which is the claim the whole
+design rests on. tinyPFA is excluded for a reason of its own rather than a
+failure: it has no reachable calibration UI, so there is none to round-trip
+(see below). Every bug found on the way, including the ones whose fixes were
+wrong first, is written up in [bootsel/RESULTS.md](bootsel/RESULTS.md).
 
 **One open fault:** tinyPFA sometimes comes up with a dark panel on battery.
 It is intermittent, there is **no code difference** between tinyPFA's and

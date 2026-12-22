@@ -22,10 +22,16 @@ Verified on a **NanoVNA-h4_4.4_ZK**, 21–22 December 2026.
   [tinyPFA](https://github.com/erikkaashoek/NanoVNA-D/tree/DMTD),
   [DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) DT-1.09 and
   [NanoVNA-X](https://github.com/momentics/NanoVNA-X) 0.9.106.
-- **Calibration survives a switch away and back** on each of the three VNA
-  firmwares: NanoVNA-D, DipStick and NanoVNA-X.
-- Each firmware keeps all 7 of its calibration slots. Its settings region is
-  saved to the card on the way out and restored on the way back in.
+- **Calibration survives a switch away and back** on NanoVNA-D, DipStick and
+  NanoVNA-X.
+- Each firmware keeps all 7 of its slots. Its settings region is saved to the
+  card on the way out and restored on the way back in.
+- tinyPFA is excluded from the calibration claim because it has no calibration
+  to claim, not because it failed: upstream comments out the CALIBRATE and
+  RECALL menus, SAVE SETTINGS and the `cal` shell command, and reduces
+  `_cal_data` to one type (`CAL_LOAD`) of four floats. Its 7 slots are still
+  live and still restored — reachable with `save`/`recall` over USB and read at
+  boot — they just hold measurement setup rather than a swept calibration.
 - Fast path: with nothing held, the installed firmware is CRC-checked and
   entered directly, from a chip still in its reset state.
 - Three power-on gestures: nothing for the fast path, jog **left or right** for
