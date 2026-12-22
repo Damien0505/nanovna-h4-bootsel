@@ -4,20 +4,22 @@ Run several firmwares on one NanoVNA-H4 and pick one at power-on from the
 microSD card, instead of reflashing from a PC each time. Targets
 [NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) (DiSlord),
 [tinyPFA](https://github.com/erikkaashoek/NanoVNA-D/tree/DMTD) (Erik Kaashoek,
-the `DMTD` branch) and
-[DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick).
+the `DMTD` branch),
+[DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) (HamRadioDude) and
+[NanoVNA-X](https://github.com/momentics/NanoVNA-X) (momentics).
 
 **Version: `v0.1.0-alpha`** — see [CHANGELOG.md](CHANGELOG.md) for what works
 and what is known broken, and [CONTRIBUTING.md](CONTRIBUTING.md) before opening
 a pull request. The loader draws its version in the top right of every screen;
 please quote it in bug reports.
 
-**Status: working on hardware.** Confirmed on a NanoVNA-h4_4.4_ZK on
-21 December 2026 -- all three firmwares boot and sweep from the SD card, the
-menu and the fast path both work, and **a NanoVNA-D calibration survived
-switching to another firmware and back**, which is the claim the whole design
-rests on. Every bug found on the way, including the ones whose fixes were
-wrong first, is written up in [bootsel/RESULTS.md](bootsel/RESULTS.md).
+**Status: working on hardware.** Confirmed on a NanoVNA-h4_4.4_ZK, 21--22
+December 2026: **all four firmwares boot and sweep from the SD card**, and the
+menu and the fast path both work. **Calibration survives a switch away and
+back** on each of the three VNA firmwares -- NanoVNA-D, DipStick and
+NanoVNA-X -- which is the claim the whole design rests on. Every bug found on
+the way, including the ones whose fixes were wrong first, is written up in
+[bootsel/RESULTS.md](bootsel/RESULTS.md).
 
 **One open fault:** tinyPFA sometimes comes up with a dark panel on battery.
 It is intermittent, there is **no code difference** between tinyPFA's and
@@ -27,15 +29,15 @@ threshold rather than anything the boot selector does. It is not fixed and it
 is not understood; see
 [the tinyPFA dark screen](bootsel/RESULTS.md#the-tinypfa-dark-screen-is-not-software----22-december-2026).
 
-A fourth, [NanoVNA-X](https://github.com/momentics/NanoVNA-X), **also boots,
-sweeps and keeps its calibration across a switch** (22 December 2026), built for
-this board's ZeeTK front end -- confirmed on the device, where "ZeeTK" is the
-only band-mode option offered. It
-was the first fork with a restructured tree and its own flash layout, and
-adding it found a bug that would have handed 28 KB of live calibration to the
+[NanoVNA-X](https://github.com/momentics/NanoVNA-X) was added last (22 December
+2026) and is the one that stress-tested the tooling: the first fork that is not
+a NanoVNA-D tree with edits, with a restructured layout and its own flash map.
+Adding it found a bug that would have handed 28 KB of live calibration to the
 firmware image as free space -- see
 [Adding a fourth firmware](bootsel/RESULTS.md#adding-a-fourth-firmware-nanovna-x----22-december-2026).
-It fits in 98,076 of 100,352 bytes, and only at `-Os`.
+It is built here for this board's ZeeTK front end, confirmed on the device
+where "ZeeTK" is the only band-mode option offered, and it fits in 98,076 of
+100,352 bytes -- only at `-Os`.
 
 ## How it works, and what it cannot do
 
@@ -165,9 +167,10 @@ export PATH="$PWD/toolchain/bin:$PATH"
 git clone --depth 1 https://github.com/DiSlord/NanoVNA-D.git            ref-nanovna-d
 git clone --depth 1 https://github.com/HamRadioDude/NanoVNA-DipStick.git ref-dipstick
 git clone --depth 1 -b DMTD https://github.com/erikkaashoek/NanoVNA-D.git ref-tinypfa
+git clone --depth 1 https://github.com/momentics/NanoVNA-X.git           ref-nanovna-x
 
 # 3. relink each firmware to 0x08004000 and build
-for n in nanovna-d dipstick tinypfa; do
+for n in nanovna-d dipstick tinypfa nanovna-x; do
   rm -rf work-$n && cp -r ref-$n work-$n && rm -rf work-$n/build
   bash bootsel/tools/relink.sh work-$n 0x08004000
 done
@@ -177,7 +180,18 @@ done
    USE_OPT="-Og -fno-inline-small-functions -ggdb -fomit-frame-pointer \
 -falign-functions=16 --specs=nano.specs -fstack-usage -std=c11 -ffast-math \
 -fsingle-precision-constant -Wno-incompatible-pointer-types")
+# NanoVNA-X: RF_PROFILE=ZK for a ZeeTK board, USE_LDOPT to drop the leading
+# space upstream leaves in it, and -Os because it does not fit at -O2.
+(cd work-nanovna-x && make TARGET=F303 -j4 RF_PROFILE=ZK \
+   USE_LDOPT=--print-memory-usage \
+   USE_OPT="-Os -fno-inline-small-functions -ggdb -fomit-frame-pointer \
+-falign-functions=16 --specs=nano.specs -fstack-usage -std=c11 -ffast-math \
+-fsingle-precision-constant")
 python bootsel/tools/verify.py
+
+# ...or just let the tool work all that out for you:
+#   bash bootsel/tools/add-firmware.sh https://github.com/momentics/NanoVNA-X \
+#        --name NanoVNA-X --make RF_PROFILE=ZK --card /k
 
 # 4. the loader
 (cd bootsel/loader && make)
@@ -329,19 +343,23 @@ what gets tested, before its flashing path. Check in this order:
 3. **Pull the card and power on.** It should still boot the installed firmware
    without touching the card at all.
 
-### Stage 3 -- all three, and switching
+### Stage 3 -- the rest of them, and switching
 
-Add `TINYPFA.BIN` and `DIPSTICK.BIN` with their own `INDEX.TXT` lines (note
-DipStick keeps its settings at a different address -- the values are in
-CARD-LAYOUT.md), and exercise the part that actually matters:
+Add the other images with their own `INDEX.TXT` lines -- `add-firmware.sh
+--card` writes them for you -- and exercise the part that actually matters:
 
 - Switch firmware and time it. Expect roughly 5-7 seconds.
-- **Calibrate NanoVNA-D, switch to DipStick, switch back.** The calibration
-  must survive. This is the feature most likely to be subtly wrong, because
-  the three firmwares disagree about where settings live and the loader is
-  moving those regions to and from the card.
-- Switch to tinyPFA and **set its synth option to MS, not SI**, if your board
-  is an MS variant (the label on the back is the authority).
+- **Calibrate one, switch to another, switch back.** The calibration must
+  survive. This is the feature most likely to be subtly wrong, because every
+  firmware disagrees about where settings live -- not only about the address
+  but about how it is derived, since NanoVNA-X anchors its region to its own
+  calibration sector while the others pack theirs against the top of flash --
+  and the loader is moving those regions to and from the card.
+- Check each firmware's **synth and RF-variant settings against the label on
+  the back of your board**. Nothing in this project can detect a wrong variant;
+  the boot selector cannot tell one working firmware from another. NanoVNA-X is
+  the only one of the four with a ZeeTK band strategy, and it has to be built
+  with `--make RF_PROFILE=ZK` to get it.
 - Power-cycle a few times on each to confirm the fast path stays fast and the
   state page survives.
 
@@ -390,6 +408,21 @@ the files. Only `ffconf.h` and the config include in `ff.h` are changed.
 
 ## Credit
 
-The hard parts of this hardware were worked out by other people: DiSlord
-(NanoVNA-D), Erik Kaashoek (tinyPFA and much else), hugen79 (the H4 itself) and
-HamRadioDude (DipStick). This repository only adds a loader in front of them.
+The hard parts of this hardware were worked out by other people. This
+repository only adds a loader in front of them.
+
+| | Author | Repository |
+|---|---|---|
+| **NanoVNA-D** | DiSlord, after TAKAHASHI Tomohiro (TTRFTECH) | <https://github.com/DiSlord/NanoVNA-D> |
+| **tinyPFA** | Erik Kaashoek | <https://github.com/erikkaashoek/NanoVNA-D/tree/DMTD> |
+| **NanoVNA-DipStick** | HamRadioDude | <https://github.com/HamRadioDude/NanoVNA-DipStick> |
+| **NanoVNA-X** | momentics | <https://github.com/momentics/NanoVNA-X> |
+| **NanoVNA-H4 hardware** | hugen79 | <https://github.com/hugen79/NanoVNA-H> |
+
+All four firmwares are tested and working on hardware through this loader.
+Every one of them is a NanoVNA-D fork, which is why they all take the same
+three-line relink -- and why the project is only possible at all: a
+binary-only firmware could not be relocated.
+
+[FatFs](http://elm-chan.org/fsw/ff/) is by ChaN. The emulator is built on
+[Unicorn Engine](https://www.unicorn-engine.org/).

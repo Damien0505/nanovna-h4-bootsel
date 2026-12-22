@@ -17,11 +17,13 @@ Verified on a **NanoVNA-h4_4.4_ZK**, 21–22 December 2026.
 
 - Boot selector in the first 16 KB of flash, firmwares staged on the microSD
   card, selected at power-on and written to the app slot at `0x08004000`.
-- **Four firmwares boot, sweep, and keep their calibration across a switch** —
-  [NanoVNA-D](https://github.com/DiSlord/NanoVNA-D),
+- **Four firmwares boot and sweep from the card** —
+  [NanoVNA-D](https://github.com/DiSlord/NanoVNA-D) 1.2.52,
   [tinyPFA](https://github.com/erikkaashoek/NanoVNA-D/tree/DMTD),
-  [DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) and
-  [NanoVNA-X](https://github.com/momentics/NanoVNA-X).
+  [DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick) DT-1.09 and
+  [NanoVNA-X](https://github.com/momentics/NanoVNA-X) 0.9.106.
+- **Calibration survives a switch away and back** on each of the three VNA
+  firmwares: NanoVNA-D, DipStick and NanoVNA-X.
 - Each firmware keeps all 7 of its calibration slots. Its settings region is
   saved to the card on the way out and restored on the way back in.
 - Fast path: with nothing held, the installed firmware is CRC-checked and
