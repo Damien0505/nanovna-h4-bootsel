@@ -7,12 +7,20 @@ microSD card, instead of reflashing from a PC each time. Targets
 the `DMTD` branch) and
 [DipStick](https://github.com/HamRadioDude/NanoVNA-DipStick).
 
-**Status: working on hardware.** Confirmed on a NanoVNA-h4_4.3_MS on
+**Status: working on hardware.** Confirmed on a NanoVNA-h4_4.4_ZK on
 21 December 2026 -- all three firmwares boot and sweep from the SD card, the
 menu and the fast path both work, and **a NanoVNA-D calibration survived
 switching to another firmware and back**, which is the claim the whole design
 rests on. Every bug found on the way, including the ones whose fixes were
 wrong first, is written up in [bootsel/RESULTS.md](bootsel/RESULTS.md).
+
+A fourth, [NanoVNA-X](https://github.com/momentics/NanoVNA-X), is **built,
+relinked and emulator-clean but not yet flashed**. It was the first fork with a
+restructured tree and its own flash layout, and adding it found a bug that
+would have handed 28 KB of live calibration to the firmware image as free
+space -- see
+[Adding a fourth firmware](bootsel/RESULTS.md#adding-a-fourth-firmware-nanovna-x----22-december-2026).
+It fits in 98,076 of 100,352 bytes, and only at `-Os`.
 
 ## How it works, and what it cannot do
 

@@ -41,10 +41,27 @@ BASE="${2:-0x08004000}"
 # settings-region start address (which does not move when code is relocated).
 LOADER_K=$(( ( $(printf '%d' "$BASE") - 134217728 ) / 1024 ))
 
-LD="$TREE/NANOVNA_STM32_F303/STM32F303xC.ld"
-BC="$TREE/NANOVNA_STM32_F303/board.c"
-[ -f "$LD" ] || { echo "no $LD"; exit 1; }
-[ -f "$BC" ] || { echo "no $BC"; exit 1; }
+# Find the board's linker script and board.c.  NanoVNA-D keeps them in
+# NANOVNA_STM32_F303/; NanoVNA-X restructured and keeps them in
+# boards/STM32F303/.  Rather than keep a list of layouts, look for the
+# STM32F303xC.ld that has a board.c beside it -- ChibiOS vendors its own copy
+# of that linker script, but its ld/ directory holds nothing else, so the
+# board.c test tells the board's script from the library's.
+LD=""
+while IFS= read -r cand; do
+  [ -f "$(dirname "$cand")/board.c" ] || continue
+  LD="$cand"; break
+done <<EOF
+$(find "$TREE" -name STM32F303xC.ld -not -path '*/ChibiOS/*' \
+       -not -path '*/third_party/*' -not -path '*/build/*' 2>/dev/null | sort)
+EOF
+
+[ -n "$LD" ] || {
+  echo "no STM32F303xC.ld with a board.c beside it under $TREE" >&2
+  echo "Only F303 forks of NanoVNA-D can be relinked by this script." >&2
+  exit 1; }
+BC="$(dirname "$LD")/board.c"
+echo "  board files: ${LD#$TREE/} , ${BC#$TREE/}"
 
 # 1. linker script
 if grep -q "org = $BASE" "$LD"; then
@@ -90,12 +107,38 @@ else
 import sys, io, re
 path, base = sys.argv[1], sys.argv[2]
 src = io.open(path, encoding='utf-8', newline='').read()
-# Anchor on the tree's own last UDEFS line: it is guaranteed to sit before
-# rules.mk, which is where UDEFS is finally consumed.
-ms = list(re.finditer(r"^UDEFS\+?=.*?(\r?\n)", src, re.M))
-assert ms, "no UDEFS line to append after"
-m = ms[-1]
-nl = m.group(1)
+# Anchor on the tree's own last UDEFS line that is NOT inside a conditional.
+#
+# The depth test is the whole point.  NanoVNA-X's last UDEFS line is
+#     ifeq ($(RF_PROFILE),ZK)
+#     UDEFS += -D__ZEETK__
+#     endif
+# and appending after that would define CORTEX_VTOR_INIT only for ZK builds.
+# A STANDARD build would then link with VTOR left at 0, which does not fail
+# loudly: it comes up with the backlight on, nothing drawn and no USB.  That
+# is a day of hardware bisection to find, so refuse to guess.
+lines = src.splitlines(keepends=True)
+depth, anchor, nl = 0, None, "\n"
+for i, ln in enumerate(lines):
+    s = ln.strip()
+    if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", s):
+        depth += 1
+    elif re.match(r"^endif\b", s):
+        depth -= 1
+    elif re.match(r"^UDEFS\s*\+?=", s) and depth == 0:
+        anchor = i
+        nl = "\r\n" if ln.endswith("\r\n") else "\n"
+assert anchor is not None, (
+    "no unconditional UDEFS line in %s -- refusing to append inside a "
+    "conditional, where the define might not reach the build" % path)
+
+
+class _M:                       # keep the rest of the code below unchanged
+    def end(self):
+        return sum(len(x) for x in lines[:anchor + 1])
+
+
+m = _M()
 # Comment on its own line: a trailing "# ..." on a make assignment keeps the
 # spaces before it in the variable's value.
 add = ("# ChibiOS port_init() zeroes SCB->VTOR unless this is set." + nl +

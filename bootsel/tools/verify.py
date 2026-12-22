@@ -22,7 +22,8 @@ LOADER_END = 0x08004000
 FLASH_END  = 0x08040000
 TREES = [('NanoVNA-D','work-nanovna-d','H4'),
          ('DipStick', 'work-dipstick','H4'),
-         ('tinyPFA',  'work-tinypfa','ch')]
+         ('tinyPFA',  'work-tinypfa','ch'),
+         ('NanoVNA-X','work-nanovna-x','H4-ZK')]
 
 
 rows, problems = [], []

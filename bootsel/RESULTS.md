@@ -619,3 +619,157 @@ was available much earlier and was not asked for.
 
 The wider hold window is an accidental improvement: 20 ms was tight enough
 that the gesture had to be held before power-on to catch it at all.
+
+## Adding a fourth firmware: NanoVNA-X -- 22 December 2026
+
+NanoVNA-X (`github.com/momentics/NanoVNA-X`, 0.9.106, commit `2b2962e`) was
+added to see what adding an *unfamiliar* fork actually costs, rather than one
+of the three the tooling was written against. It is the first fork that is not
+simply a NanoVNA-D tree with edits: it has been restructured into
+`src/ include/ boards/ config/ third_party/`, and nothing the tooling looked
+for was where it looked.
+
+**Status: built, relinked and emulator-clean. Not yet flashed.** The three
+hardware-proven firmwares are still three.
+
+### Four things had to change, and only one of them was cosmetic
+
+**1. Finding the board files.** `relink.sh` had `NANOVNA_STM32_F303/` hardcoded
+in two places. It now looks for the `STM32F303xC.ld` that has a `board.c` beside
+it. ChibiOS vendors its own copy of that linker script, but its `ld/` directory
+holds nothing else, so the `board.c` test tells the board's script from the
+library's. Resolves to exactly one file in all four trees.
+
+**2. The settings region was silently wrong -- the one that mattered.**
+`fwinfo.py` computed the region from the *top* of flash, which is how the other
+three pack it. NanoVNA-X pins it instead to its own
+`FLASH_CALIBRATION_SECTOR_START` (`0x0801C800`), which is **28 KB below** where
+the top-anchored sum puts it, and keeps a separate sweep-state page up at the
+last page of flash. The old code returned `0x08023800`.
+
+That number is used twice: as the ceiling for the image, and as the byte range
+copied to the card and back. Too high in both directions is the bad way to be
+wrong -- the loader would have handed 28 KB of live calibration to the image as
+free space, *and* saved the wrong bytes across a switch. Nothing in the build,
+the verifier or the emulator would have objected, because every one of them
+asks `fwinfo.py` for the answer. It would have shown up as calibration quietly
+not surviving, on one firmware, which is a long way to walk back.
+
+The start is now the lowest address the firmware persists anything to --
+including pages outside the calibration region, which is how the sweep-state
+page gets covered -- and the length always runs to the top of flash. Running to
+the top costs card space for a region the firmware does not use; stopping short
+of a page it does use loses that page on every switch. The three known
+firmwares come out byte-identical to before:
+
+| firmware | settings start | length | app space |
+|---|---|---|---|
+| NanoVNA-D | `0x08023800` | 116,736 | 129,024 |
+| DipStick | `0x0802D800` | 75,776 | 169,984 |
+| tinyPFA | `0x08023800` | 116,736 | 129,024 |
+| NanoVNA-X | `0x0801C800` | 145,408 | 100,352 |
+
+A smaller bug hid under it: `val()` ran the macro text through `eval`, and
+`0x0801C800U` is not valid Python, so it returned its default of `None`
+*quietly* and fell back to the top-of-flash path. C integer suffixes are now
+stripped, and macros used inside other macros are substituted.
+
+**3. The `UDEFS` anchor is now conditional-depth aware.** Step 3 of the relink
+appends `-DCORTEX_VTOR_INIT`, and it is the step that must not misfire: without
+it ChibiOS zeroes `SCB->VTOR` and the board comes up with the backlight on,
+nothing drawn and no USB. NanoVNA-X's last `UDEFS` line is
+
+```make
+ifeq ($(RF_PROFILE),ZK)
+UDEFS += -D__ZEETK__
+endif
+```
+
+so anchoring on "the last `UDEFS` line" would define `CORTEX_VTOR_INIT` only in
+ZK builds. **This was not a live bug** -- the old regex required `UDEFS` with no
+space before `+=` and so skipped that line, and DipStick's equivalent trap
+(`UDEFS+= -DDT_DEBUG` inside `ifeq ($(DT_DEBUG),1)`) was skipped because of its
+leading space. Both were dodged by punctuation, not by design. The anchor now
+tracks `if*/endif` nesting and takes the last `UDEFS` line at depth 0, which is
+the same line all four trees were already getting, and refuses outright if no
+unconditional one exists rather than guess.
+
+**4. Two build quirks, and a size problem.** The retry ladder is now a loop
+rather than a single retry, because the fixes compose:
+
+- `USE_LDOPT += --print-memory-usage` on an empty variable leaves a leading
+  space, and ChibiOS `rules.mk` splices `USE_LDOPT` into a comma-joined `-Wl,`
+  list -- which the space then splits in two, so GCC sees a bare
+  `--print-memory-usage,--defsym=...`. Setting it on the command line drops the
+  space, and make ignores the `+=` as well.
+- It does not fit. NanoVNA-X builds at `-O2` for F303 and leaves 10.8 KB spare
+  at `0x08000000`, so it overruns a 16 KB loader by 5,604 bytes. At `-Os` it
+  fits. The ladder now recognises the overflow and retries at `-Os` once.
+
+### The ZK profile
+
+The user's board is **NanoVNA-h4_4.4_ZK**, and NanoVNA-X has an `RF_PROFILE`
+switch that the other three forks have no equivalent of. `RF_PROFILE=ZK` pins
+the synth to `SI5351_BAND_SJWCH5351` and reduces the band-mode menu to a single
+"ZeeTK" entry; `STANDARD` offers Si5351/MS5351/SJWCH5351 at runtime. Confirmed
+in the image: the ZK build contains `ZeeTK` and none of the other three
+strings.
+
+`add-firmware.sh` now takes `--make V=X`, repeatable, and threads it through
+every build and clean in the ladder. Without it the script would quietly have
+produced a STANDARD image -- which is a difference in RF behaviour that no part
+of this project would catch, since the boot selector cannot tell one working
+firmware from another.
+
+The ZK image is 98,076 B, 384 B *smaller* than STANDARD, because the runtime
+Si5351 and MS5351 band tables drop out.
+
+Worth noting for this board: NanoVNA-D 1.2.52, tinyPFA and DipStick offer only
+Si5351 and MS5351 and have **no ZeeTK entry at all**, so NanoVNA-X is the only
+one of the four with a band strategy that matches the front end.
+
+### An emulator gap, found by the new firmware
+
+NanoVNA-X first traced to a spin at `__early_init+0x54` while the other three
+reached `st_lld_init`. The instinct is to blame the relink; the standing rule
+here is to suspect the model first, and the model was at fault.
+
+The loop reads `RCC` offset `0x24` and waits on bit 1. That is **CSR/LSIRDY**,
+not `BDCR` -- a `0x20`/`0x24` slip that cost a detour through ChibiOS's LSE
+code, which turned out to be identical in both trees and disabled in both.
+NanoVNA-X sets `STM32_LSI_ENABLED TRUE` in its auto-RTC branch where NanoVNA-D
+sets it `FALSE`, so it is the only one of the four that waits for the LSI.
+`h4sim` modelled `CR`'s ready bits but not `CSR`'s or `BDCR`'s. Both are now
+modelled, with the read-only ready bits masked out of what a read-modify-write
+stores, as `CR` already did.
+
+NanoVNA-X then runs to `main+0xDC` -- further than any of the other three get.
+
+### Results
+
+| check | result |
+|---|---|
+| `fwinfo.py`, three known firmwares | **unchanged**, byte for byte |
+| relink, all four trees | one correct `STM32F303xC.ld` each |
+| `CORTEX_VTOR_INIT` anchor, all four | depth 0, same line as before |
+| build (ZK, `-Os`) | 98,076 B, 2,276 B headroom |
+| rebuild reproducibility | 4 bytes differ -- the build timestamp |
+| `verify.py` | **PROBLEMS: none**; `Reset=0x080041A1`, 99.1% of flash |
+| `diag.py check`, all four | VTOR `0x08004000`, app entered |
+| `diag.py trace nanovna-x` | reaches `main+0xDC` |
+| `diag.py card` (4 images) | **card looks good** |
+| `test_boot.py` | **41 passed, 0 failed** |
+| `__ZEETK__` present in image | yes; `Si5351`/`MS5351` absent |
+
+### What this says about the cost of a fourth firmware
+
+The relink itself was free -- same three edits, same reset vector
+`0x080041A1`, no new mechanism. Everything that cost anything was the *tooling's
+assumptions about tree shape and flash layout*, and the expensive one was
+silent: a wrong settings address that every downstream check would have agreed
+with. A fork that keeps NanoVNA-D's layout will still just work; one that does
+not needs its layout read from its own macros, not inferred.
+
+The headroom is the real caveat. 2,276 bytes, at an optimisation level upstream
+does not use, on a project that is actively growing. The next NanoVNA-X release
+may simply not fit under a 16 KB loader.

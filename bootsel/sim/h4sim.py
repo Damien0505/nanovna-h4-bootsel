@@ -341,6 +341,12 @@ class H4:
                 return v
             if offset == 0x04:                     # CFGR: SWS mirrors SW
                 return (v & ~0x0C) | ((v & 0x03) << 2)
+            if offset == 0x20:                     # BDCR
+                if v & (1 << 0): v |= 1 << 1       # LSEON  -> LSERDY
+                return v
+            if offset == 0x24:                     # CSR
+                if v & (1 << 0): v |= 1 << 1       # LSION  -> LSIRDY
+                return v
             return v
 
         if base in self.gpio:
@@ -433,6 +439,12 @@ class H4:
             return
 
         if base == RCC_R:
+            if offset in (0x20, 0x24):
+                # LSERDY / LSIRDY are read-only, and the firmware reaches them
+                # with a read-modify-write, so mask them out of what is stored
+                # for the same reason as CR below.
+                self.rcc[offset] = value & ~(1 << 1)
+                return
             if offset == 0x00:
                 # HSIRDY(1), HSERDY(17) and PLLRDY(25) are read-only. A
                 # read-modify-write of CR reads them back as set, so storing

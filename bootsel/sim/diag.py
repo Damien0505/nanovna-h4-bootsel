@@ -23,7 +23,7 @@ Modes:
   vtor    <tree>            log every write to SCB->VTOR, with the PC responsible
   compare <tree> <ref-bin>  run the relinked build and an unrelinked reference
                             under the same model and compare where they stop
-  check                     regression: all three keep VTOR at the slot base
+  check                     regression: every firmware keeps VTOR at the slot base
   card    <FIRMWARE dir>    boot every .BIN on a prepared card and check it
 
 "tree" is a key from FIRMWARES below.  Peripherals the loader never touches are
@@ -51,6 +51,7 @@ FIRMWARES = {
     "nanovna-d": ("work-nanovna-d/build/H4.bin", "work-nanovna-d/build/H4.elf"),
     "dipstick":  ("work-dipstick/build/H4.bin",  "work-dipstick/build/H4.elf"),
     "tinypfa":   ("work-tinypfa/build/ch.bin",   "work-tinypfa/build/ch.elf"),
+    "nanovna-x": ("work-nanovna-x/build/H4-ZK.bin",  "work-nanovna-x/build/H4-ZK.elf"),
 }
 
 # Windows the application drives that the boot selector never does.
@@ -191,7 +192,7 @@ def mode_check(budget):
     print("%-12s %-9s %-12s %s" % ("firmware", "entered", "final VTOR", "writes"))
     print("-" * 70)
     bad = 0
-    for key in ("nanovna-d", "dipstick", "tinypfa"):
+    for key in FIRMWARES:
         binp, _ = resolve(key)
         if not os.path.exists(binp):
             print("%-12s (not built)" % key)
@@ -204,7 +205,7 @@ def mode_check(budget):
               % (key, "yes" if h.app_entered else "NO", h.vtor,
                  "" if ok else " ***", " ".join("0x%08X" % v for _, v in h.vtor_writes)))
     print()
-    print("all three keep VTOR at the slot base" if not bad
+    print("every firmware keeps VTOR at the slot base" if not bad
           else "*** %d firmware(s) wrong ***" % bad)
     return 1 if bad else 0
 

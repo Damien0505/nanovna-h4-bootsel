@@ -13,7 +13,8 @@ power-on, instead of reflashing from a PC each time.
 | `../ref-nanovna-d` | DiSlord/NanoVNA-D, unmodified |
 | `../ref-dipstick` | HamRadioDude/NanoVNA-DipStick, unmodified |
 | `../ref-tinypfa` | erikkaashoek/NanoVNA-D branch `DMTD` (= tinyPFA), unmodified |
-| `../work-*` | the same three, relinked to `0x08004000` and built |
+| `../ref-nanovna-x` | momentics/NanoVNA-X, unmodified (restructured tree) |
+| `../work-*` | the same four, relinked to `0x08004000` and built |
 | `../toolchain` | Arm GNU 14.2.Rel1, self-contained |
 | `tools/relink.sh` | applies the two-line relink patch to a tree |
 | `tools/verify.py` | checks every built image: footprint, overlap, vectors |
@@ -43,7 +44,8 @@ would report success without rebuilding.
 
 ## Status
 
-Relink verified for all three, and **all three run on hardware**: confirmed on a
-NanoVNA-h4_4.3_MS on 21 December 2026, booting from the SD card via the loader,
+Relink verified for all four, and **three of the four run on hardware**
+(NanoVNA-X is built and emulator-clean but not yet flashed): confirmed on a
+NanoVNA-h4_4.4_ZK on 21 December 2026, booting from the SD card via the loader,
 on USB and on battery. A NanoVNA-D calibration survived switching firmware and
 back. See [RESULTS.md](RESULTS.md) for what broke on the way and why.
