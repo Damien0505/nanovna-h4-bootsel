@@ -629,8 +629,12 @@ simply a NanoVNA-D tree with edits: it has been restructured into
 `src/ include/ boards/ config/ third_party/`, and nothing the tooling looked
 for was where it looked.
 
-**Status: built, relinked and emulator-clean. Not yet flashed.** The three
-hardware-proven firmwares are still three.
+**Status: runs on hardware.** Flashed from the card on 22 December 2026 and it
+booted. The ZK profile is confirmed *on the device*, not just in the image:
+CONFIG offers **"ZeeTK" as the only band-mode option**, so the build that is
+running is the one linked against the ZeeTK band strategy. Sweep behaviour and
+the calibration round trip are separate claims and are recorded below as they
+are tested.
 
 ### Four things had to change, and only one of them was cosmetic
 

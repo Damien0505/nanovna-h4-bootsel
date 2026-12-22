@@ -22,11 +22,12 @@ threshold rather than anything the boot selector does. It is not fixed and it
 is not understood; see
 [the tinyPFA dark screen](bootsel/RESULTS.md#the-tinypfa-dark-screen-is-not-software----22-december-2026).
 
-A fourth, [NanoVNA-X](https://github.com/momentics/NanoVNA-X), is **built,
-relinked and emulator-clean but not yet flashed**. It was the first fork with a
-restructured tree and its own flash layout, and adding it found a bug that
-would have handed 28 KB of live calibration to the firmware image as free
-space -- see
+A fourth, [NanoVNA-X](https://github.com/momentics/NanoVNA-X), **also boots
+from the card** (22 December 2026), built for this board's ZeeTK front end --
+confirmed on the device, where "ZeeTK" is the only band-mode option offered. It
+was the first fork with a restructured tree and its own flash layout, and
+adding it found a bug that would have handed 28 KB of live calibration to the
+firmware image as free space -- see
 [Adding a fourth firmware](bootsel/RESULTS.md#adding-a-fourth-firmware-nanovna-x----22-december-2026).
 It fits in 98,076 of 100,352 bytes, and only at `-Os`.
 

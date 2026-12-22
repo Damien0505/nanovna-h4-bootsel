@@ -44,8 +44,7 @@ would report success without rebuilding.
 
 ## Status
 
-Relink verified for all four, and **three of the four run on hardware**
-(NanoVNA-X is built and emulator-clean but not yet flashed): confirmed on a
+Relink verified for all four, and **all four run on hardware**: confirmed on a
 NanoVNA-h4_4.4_ZK on 21 December 2026, booting from the SD card via the loader,
 on USB and on battery. A NanoVNA-D calibration survived switching firmware and
 back. See [RESULTS.md](RESULTS.md) for what broke on the way and why.
