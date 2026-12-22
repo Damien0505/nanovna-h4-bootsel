@@ -48,6 +48,11 @@ Verified on a **NanoVNA-h4_4.4_ZK**, 21–22 December 2026.
   loader's own menu lights on battery, so the current reading is a
   state-of-charge effect at the LED converter's start threshold rather than
   anything the boot selector does. See `bootsel/RESULTS.md`.
+- **Installing this destroys the factory calibration.** A firmware write
+  erases `0x08004000`–`0x08040000` and restores only the chosen firmware's
+  settings region; on the first selection nothing has been copied to the card
+  yet, so the stock calibration slot at `0x08023800` is lost. The Stage 0
+  full-flash backup is the only copy. Later switches round-trip correctly.
 - **Recovery from power loss mid-write is untested.** The design intends the
   card plus DFU to cover it, but nobody has pulled the plug during an erase to
   find out.

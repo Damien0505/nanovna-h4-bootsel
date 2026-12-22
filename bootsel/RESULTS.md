@@ -943,3 +943,76 @@ of which 114,688 is seven 16 KB slots, and `properties_t` is far smaller than a
 slot. Most of that region is erased space, which is exactly why
 `restore_settings()` skips chunks that are entirely `0xFF` -- it is the
 difference between about five seconds and well under one.
+
+## The loader destroys the factory calibration, and DipStick is the reason we noticed -- 22 December 2026
+
+Found while working out why DipStick DT-2.0 splits its H4 build in two.
+
+### What DipStick does, and why
+
+As of `1cc65c8`, DipStick's H4 build is two parts around a deliberate hole:
+
+```
+0x08000000  part A, 142 KB   start-up, code, most constant data
+0x08023800  18 KB            never written -- the stock firmware's cal slot 0
+0x08028000  part B, 22 KB    DipStick's three largest fonts
+0x0802D800                   DipStick's own storage, unchanged
+```
+
+Their reasoning, from the commit message: DT-1.17 had **20 bytes** left below
+`0x08023800`, and that address is where the *stock* firmware keeps its factory
+calibration. DipStick never writes there so that a user who installs it and
+later returns to stock still has that calibration. Rather than break the
+promise, they jumped the slot.
+
+Two details that matter to anyone integrating it: a raw `.bin` of both parts
+would carry zeros across the stock slot and erase it, so **the `.bin` is part A
+alone** and the real artefact is a DfuSe `.dfu`. And part B carries a build
+mark at each end which part A checks (`dt_partb_check`) before drawing
+anything -- a mismatch gets a message in the stock font and update mode. It
+fails loudly, which is the right call.
+
+### What that implies about this loader
+
+`flash_image()` does `flash_erase_range(APP_BASE_ADDR, FLASH_END_ADDR -
+APP_BASE_ADDR)` -- `0x08004000` to `0x08040000`, the lot -- and
+`restore_settings()` then writes back only the chosen firmware's own region.
+
+On the **first** selection, `have_state` is false, so `save_settings()` is
+never called, and there is no `.SET` on the card for `restore_settings()` to
+read. So the sequence is: erase everything, restore nothing.
+**`0x08023800` is erased and not replaced.** The factory calibration is gone,
+and it is gone before the card holds a copy of anything.
+
+Every switch after that round-trips correctly. It is specifically the first
+one that is lossy, which is the worst time for it, because that is when the
+user still has something irreplaceable and no reason to suspect otherwise.
+
+This was never written down. Stage 0 said "back up the stock flash" without
+saying that the backup is the *only* copy of the factory calibration from the
+first menu selection onwards. It is now stated in `README.md` under both
+Stage 0 and "How it works", and in `CHANGELOG.md` under known limitations.
+
+**Not fixed, and the fix is not obvious.** The loader could copy the existing
+settings region to the card before the first erase, but it does not know which
+firmware is installed and therefore does not know the region's bounds -- that
+is exactly the number `fwinfo.py` derives from source, and the loader has only
+a flash image. A conservative "save everything above `0x08004000` on a first
+run" would work and cost one 240 KB card write, once. Worth considering.
+
+### And it reframes the DipStick update
+
+The split exists to protect a slot that this loader erases anyway, so under the
+boot selector it buys nothing. Two routes, neither free:
+
+1. **Relink part A end-anchored** -- origin to `0x08004000`, region shortened
+   by 16 KB so it still ends at `0x08023800`, part B untouched where it is.
+   Part A's content is 126,200 bytes against a 129,024-byte region: **2,824
+   bytes spare**. The loader would need to write two regions and skip the
+   hole, which is a real new feature.
+2. **Ask for a single-part H4 build** for the case where something else owns
+   low flash. Asked on HamRadioDude/NanoVNA-DipStick#368.
+
+Note also that `add-firmware.sh` takes `build/*.bin`, which under DT-2.0 is
+part A alone. It would build, flash, fail `dt_partb_check` and drop to update
+mode -- safe, but broken, and worth a guard before anyone tries it.

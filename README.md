@@ -72,6 +72,24 @@ not two. Changing
 firmware takes about 5-7 seconds and carries that firmware's calibration data
 to and from the card, so each one keeps its own calibrations.
 
+> ### Installing this destroys your factory calibration
+>
+> Writing a firmware erases **everything** above the loader,
+> `0x08004000` to `0x08040000`, and then restores only the chosen firmware's
+> own settings region from the card. On the **first** selection there is no
+> saved state and no `.SET` file yet, so nothing is copied to the card
+> beforehand: the stock firmware's calibration slot 0 at `0x08023800` — the
+> factory calibration your H4 shipped with — is erased and not replaced.
+>
+> Every switch after that round-trips correctly through the card. It is the
+> first one, before the card has a copy of anything, that is lossy.
+>
+> **The Stage 0 full-flash backup is therefore the only copy of your factory
+> calibration.** Take it, and keep it somewhere you will still have it in a
+> year. This is also why DipStick's H4 build goes to the trouble of splitting
+> itself in two around `0x08023800` — it protects that slot deliberately, and
+> the boot selector defeats that protection.
+
 ### The three power-on gestures
 
 | held at power-on | what happens |
@@ -260,8 +278,12 @@ which the ROM's USB init does not expect. Convenient, not dependable.
 dfu-util -a 0 -s 0x08000000:262144 -U stock-h4-backup.bin
 ```
 
-Keep that file. It is a byte-for-byte return to how the device shipped,
-calibration included.
+**Do not skip this, and do not lose the file.** It is a byte-for-byte return
+to how the device shipped, factory calibration included — and it is the *only*
+copy you will have, because the first firmware you select from the menu erases
+the stock calibration slot at `0x08023800` before the card holds a copy of
+anything. See the warning under
+[How it works](#how-it-works-and-what-it-cannot-do).
 
 While you are in DFU, **check the NVM size reported in the target
 information**. The STM32F303CC comes in 128 KB and 256 KB variants off the same
