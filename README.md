@@ -14,6 +14,14 @@ switching to another firmware and back**, which is the claim the whole design
 rests on. Every bug found on the way, including the ones whose fixes were
 wrong first, is written up in [bootsel/RESULTS.md](bootsel/RESULTS.md).
 
+**One open fault:** tinyPFA sometimes comes up with a dark panel on battery.
+It is intermittent, there is **no code difference** between tinyPFA's and
+NanoVNA-D's backlight paths, and the loader's own menu lights on battery -- so
+it is most likely a state-of-charge effect at the LED converter's start
+threshold rather than anything the boot selector does. It is not fixed and it
+is not understood; see
+[the tinyPFA dark screen](bootsel/RESULTS.md#the-tinypfa-dark-screen-is-not-software----22-december-2026).
+
 A fourth, [NanoVNA-X](https://github.com/momentics/NanoVNA-X), is **built,
 relinked and emulator-clean but not yet flashed**. It was the first fork with a
 restructured tree and its own flash layout, and adding it found a bug that

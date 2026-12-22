@@ -569,7 +569,7 @@ The menu path no longer jumps at all: after writing the state page it calls
 up. There is now **one** handover in the loader rather than two, so the rarely
 exercised one cannot drift from the proven one.
 
-Confirmed on hardware: tinyPFA boots on battery.
+Confirmed on hardware: tinyPFA boots on battery. *(Reopened 22 December 2026 -- it does not, reliably. See "The tinyPFA dark screen is not software" below.)*
 
 ### What was NOT established
 
@@ -773,3 +773,99 @@ not needs its layout read from its own macros, not inferred.
 The headroom is the real caveat. 2,276 bytes, at an optimisation level upstream
 does not use, on a project that is actively growing. The next NanoVNA-X release
 may simply not fit under a 16 KB loader.
+
+## The tinyPFA dark screen is not software -- 22 December 2026
+
+The entry above says tinyPFA boots on battery. It does not, reliably. The user
+reported it failing again, every power-on, by both boot routes. This section
+records what that round of testing established, including that the earlier
+"fixed" was a single passing trial of an intermittent fault.
+
+### What the symptom actually is
+
+Three observations, each of which removes a theory:
+
+| observation | removes |
+|---|---|
+| the panel is **completely dark**, not lit-but-blank | VTOR and the handover: that signature is backlight-on, nothing-drawn |
+| the loader's **own menu lights on battery** | the rail and the LED converter, at DAC 3010 |
+| **NanoVNA-D still boots on battery** | a flat cell as a blanket explanation |
+
+And the one from the first round still stands, and is still the strongest
+single clue: **it stays lit after USB is unplugged again.** Nothing writes the
+DAC on a USB unplug, so whatever this is, it is harder to *start* than to keep
+*running*.
+
+### The brightness hypothesis is dead
+
+The natural reading was that tinyPFA asks for a DAC value below the
+converter's start threshold where the other two do not. Tested directly:
+brightness read 70%, was set to 100%, and the board then powered up correctly
+on battery. But **the value had reverted to 70% by the time it was checked, and
+it has since powered up correctly at 70% as well.** So the 100% was not the
+fix; something else changed during that USB session, and the obvious candidate
+is that plugging in to change the setting put charge into the cell.
+
+### There is no code difference to find
+
+Checked rather than assumed, tinyPFA against NanoVNA-D:
+
+- `lcd_setBrightness()` -- identical, `dac_setvalue_ch2(700 + b*(4000-700)/100)`.
+- Its call site -- identical, end of `ui_init()`, under `__LCD_BRIGHTNESS__`.
+- `NANOVNA_STM32_F303/dac_v1.c` -- **byte-identical**.
+- `dac_init()`'s position in `main()` -- identical, immediately before
+  `load_settings()` in both.
+- `backup_0` bitfield layout -- byte-identical (already established).
+- si5351 output enables -- identical writes; NanoVNA-D actually uses *more*
+  8 mA drive-strength entries than tinyPFA, so "tinyPFA draws more" is not
+  supported by the source either.
+
+So there is no difference anywhere in the backlight bring-up, and no evidence
+from the code that tinyPFA presents a heavier load. An explanation resting on
+either would have to invent its mechanism.
+
+### Where this leaves it
+
+Open, and currently **not reproducible** -- it has booted correctly on battery
+several times in a row since. The honest description is a marginal, state-of-
+charge-dependent behaviour around the converter's start threshold, which the
+"stays lit after unplug" observation supports and nothing in the firmware
+explains.
+
+What makes the earlier evidence weaker than it looked:
+
+- "Relinked tinyPFA boots on battery from the trampoline" and "tinyPFA boots on
+  battery with the restructured loader" were each **one trial** of a fault now
+  known to be intermittent. Neither cleared the loader; both were luck as
+  easily as proof.
+- `vbat` 4194 mV was measured on USB, so it is the charger's constant-voltage
+  limit, not the cell's health. That caveat was recorded at the time and is now
+  the live question.
+
+**The one fix that is not available:** having the loader start the converter
+before handing over. ChibiOS `hal_lld_init()` does `rccResetAPB1(0xFFFFFFFF)`,
+which resets DAC1 and drops PA5 before the application's `ui_init()` ever runs,
+so the loader cannot hand a lit panel to any firmware. That was established in
+the first round and has not changed.
+
+**Next, in order:** establish whether failure tracks state of charge -- run the
+cell down and retest, then charge fully and retest -- before touching any more
+code. If it tracks charge, this is a battery, not a boot selector. Only if it
+fails from a full cell is there anything left for the trampoline swap to tell
+us, and that experiment needs repeating several times rather than once.
+
+### An unrelated bug found on the way
+
+The loader's stack top was `ORIGIN(ram) + LENGTH(ram)` = `0x2000A000`, and
+tinyPFA keeps its DFU breadcrumb at `0x20009FF0`, read in `__early_init` before
+`.data`/`.bss` init because a system reset does not clear RAM. Sixteen bytes
+below the top means the loader's **fourth pushed word lands exactly on it**.
+The comment in `loader.ld` claimed the stack "never reaches down that far from
+the top"; it reaches there immediately.
+
+Nothing had broken, because a false trigger needs exactly `0xDEADBEEF`. But the
+loader now resets into the application, so it runs with that word live, and the
+failure mode is a silent jump into the ROM bootloader -- no display, no
+application, which looks like exactly the symptom being chased. It is not the
+cause here, but it was worth 16 bytes of stack to remove. `__stack_top__` is now
+`0x20009FF0`, with linker asserts covering both ends.
