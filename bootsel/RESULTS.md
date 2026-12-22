@@ -630,11 +630,41 @@ simply a NanoVNA-D tree with edits: it has been restructured into
 for was where it looked.
 
 **Status: runs on hardware.** Flashed from the card on 22 December 2026 and it
-booted. The ZK profile is confirmed *on the device*, not just in the image:
-CONFIG offers **"ZeeTK" as the only band-mode option**, so the build that is
-running is the one linked against the ZeeTK band strategy. Sweep behaviour and
-the calibration round trip are separate claims and are recorded below as they
-are tested.
+booted, sweeps, and **its calibration survives a switch away and back**. The ZK
+profile is confirmed *on the device*, not just in the image: CONFIG offers
+**"ZeeTK" as the only band-mode option**, so the build that is running is the
+one linked against the ZeeTK band strategy -- a wrong RF profile would
+otherwise be invisible, since the boot selector cannot tell one working
+firmware from another.
+
+### The round trip is what vindicated the layout fix, and the boot was not
+
+Booting proved nothing about the settings region. With the old, 28-KB-too-high
+value the image would have booted *exactly* the same way: the guard
+`APP_BASE + len > set_start` would still have passed, and `flash_image()`
+erases `APP_BASE..FLASH_END` regardless of where the settings start. The error
+only ever shows on the way back.
+
+What it would have cost, had it stood -- restore beginning at `0x08023800`
+instead of `0x0801C800`, leaving a 28,672-byte window erased:
+
+| slot | range | outcome |
+|---|---|---|
+| 0 | `0x0801C800..0x08020800` | **lost entirely** |
+| 1 | `0x08020800..0x08024800` | 12,288 of 16,384 B lost |
+| 2--6 | `0x08024800..0x08038800` | intact |
+| config | `0x08038800` | intact |
+
+That is the worst shape such a bug can take. **Slot 0 is the default slot**, so
+the common case breaks while slots 2--6 come back perfectly; and the config
+block survives, so brightness, band mode and the rest return correctly and make
+the save/restore look like it is basically working. The report would have been
+"calibration sometimes doesn't survive", with no reason to suspect an address.
+
+It is also the first time the loader has handled this range at all: 145,408
+bytes starting at `0x0801C800`, lower and larger than any of the other three,
+and the only one that reaches the sweep-state page at `0x0803F800`. Confirmed on
+hardware, 22 December 2026.
 
 ### Four things had to change, and only one of them was cosmetic
 
