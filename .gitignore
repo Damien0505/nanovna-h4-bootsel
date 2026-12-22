@@ -30,6 +30,8 @@ __pycache__/
 *.pyc
 
 # Local scratch
+# Drafts aimed at other projects' trackers, not part of this one
+outreach/
 *.log
 .remember/
 
