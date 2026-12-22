@@ -60,10 +60,26 @@ SECTIONS
         __bss_end__ = .;
     } > ram
 
-    /* Everything left in RAM is the stack, growing down from the top.
-     * tinyPFA uses 0x20009FF0 for a DFU breadcrumb; the loader never writes
-     * there, and the stack never reaches down that far from the top.        */
-    __stack_top__ = ORIGIN(ram) + LENGTH(ram);
+    /* Everything left in RAM is the stack, growing down from the top -- but
+     * not from the very top.  tinyPFA keeps its DFU breadcrumb at 0x20009FF0
+     * (BOOT_FROM_SYTEM_MEMORY_MAGIC_ADDRESS, F303 board.h) and reads it in
+     * __early_init before .data/.bss init, because a system reset does not
+     * clear RAM.  That is 16 bytes below the end of a 40 KB RAM, so a stack
+     * top at ORIGIN+LENGTH puts the loader's fourth pushed word exactly on it.
+     * An earlier comment here claimed the stack "never reaches down that far";
+     * it reaches there immediately.
+     *
+     * In practice nothing broke, because a false trigger needs the stack to
+     * leave 0xDEADBEEF there precisely.  But the loader resets into tinyPFA
+     * (NVIC_SystemReset in main.c), so it runs with that word live, and a
+     * one-in-four-billion silent jump into the ROM bootloader is not a thing
+     * to leave standing for 16 bytes of stack.  Reserve them.               */
+    __boot_breadcrumb__ = 0x20009FF0;
+    __stack_top__ = __boot_breadcrumb__;
+    ASSERT(__stack_top__ <= ORIGIN(ram) + LENGTH(ram),
+           "stack top must be inside RAM")
+    ASSERT(__bss_end__ <= __stack_top__,
+           "bss has grown into the stack / breadcrumb reservation")
 
     /* Big transient buffers go in CCM so they cost no main RAM. */
     .ccm (NOLOAD) : ALIGN(4) { *(.ccm) *(.ccm.*) } > ccm
