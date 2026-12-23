@@ -35,7 +35,7 @@ in the same place in every fork; see the note on tree shape below.
 |---|---|---|---|---|
 | NanoVNA-D v1.2.52 | 142 KB | `0x08023800` | 0x1C800 = 113.5 KB | 90,208 B |
 | tinyPFA (`erikkaashoek/NanoVNA-D` branch `DMTD`) | 142 KB | `0x08023800` | 0x1C800 = 113.5 KB | 96,616 B |
-| DipStick DT-1.09 | 182 KB | `0x0802D800` | 0x12800 = 74 KB | 144,344 B |
+| DipStick DT-2.01 (single part, `DT_SINGLE_PART=1`) | 182 KB | `0x0802D800` | 0x12800 = 74 KB | 161,304 B |
 | NanoVNA-X 0.9.106 (ZK, `-Os`) | 114 KB | `0x0801C800` | 0x23800 = 142 KB | 98,076 B |
 
 DipStick is the size driver in absolute terms, 60% larger than NanoVNA-D. But

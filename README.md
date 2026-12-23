@@ -346,6 +346,12 @@ With the fix, all of this was confirmed on hardware:
 | DipStick DT-1.09 | 144,344 B | boots, sweeps, survives reset via the trampoline |
 | tinyPFA | 96,616 B | boots and sweeps, on USB and on battery |
 
+DipStick has since moved to DT-2.01, whose H4 image upstream is in two parts
+around the stock calibration slot. It runs here as a **single-part build**
+(161,304 B, relinked), confirmed on hardware on 23 December 2026 with its
+calibration intact. That build needs a patch to DipStick, offered upstream;
+see `bootsel/RESULTS.md` for why the two-part image cannot simply be relinked.
+
 "Sweeps" means real data, not just enumeration: NanoVNA-D returned 401 of 401
 non-zero S11 points with |S11| 0.54-0.74 and smoothly rotating phase, which is
 an unterminated port on an uncalibrated instrument and exercises the si5351,

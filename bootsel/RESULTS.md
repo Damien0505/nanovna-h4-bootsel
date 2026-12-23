@@ -1084,3 +1084,59 @@ to 11,572 bytes of 14,336.
 as. NanoVNA-X keeps its saved settings. NanoVNA-D's are not recoverable -- it
 will erase its region on the next selection and start from the firmware's own
 defaults.
+
+## A single-part DipStick DT-2.01 runs under the loader -- 23 December 2026
+
+DT-2.0 put the H4 firmware in two parts around the stock calibration slot at
+`0x08023800`, which it never writes so a user can return to stock with the
+factory calibration intact. Under this loader that slot is erased on every
+firmware write anyway, so the 18 KB hole protects nothing and the two parts
+only make the image harder to handle.
+
+The fallback this project had planned -- relink part A end-anchored, origin
+`0x08004000`, region shortened by 16 KB so it still ends at `0x08023800` --
+**does not fit, and the figure that said it would was out of date.** It came
+from DT-1.09, where part A was 126,200 bytes against a 129,024-byte region.
+On current upstream:
+
+```
+part A        139,536 bytes   5,872 free below the stock slot
+part B         22,196 bytes     332 free below DipStick's slots
+end-anchored region           129,024 bytes  ->  overruns by 10,512
+```
+
+So the only route is a single-part build, which is what was asked for on
+HamRadioDude/NanoVNA-DipStick#368 and is now written as a patch:
+`DT_SINGLE_PART=1` selects a second linker script whose `flash0` runs from
+`0x08000000` to DipStick's own slots, with part B's fonts in `.rodata` and no
+DfuSe file. Everything the two scripts must share is marked `DT-LD-SHARED` in
+both and compared by a check that fails the build if they drift, because two
+nearly-identical linker scripts is exactly the arrangement that rots.
+
+### Built and relinked
+
+```
+upstream two-part, pristine and patched   byte for byte identical (all four artefacts)
+single-part, unrelinked                   161,288 bytes, ends 0x08027608
+single-part, relinked to 0x08004000       161,304 bytes, reset 0x080041A1
+headroom before its settings region         8,680 bytes
+```
+
+The two-part build being byte-identical with the option off was checked
+against a pristine clone, not against the patched tree -- the first comparison
+proved only that the build was reproducible, which is not the same claim.
+
+### Confirmed on hardware
+
+NanoVNA-h4_4.4_ZK. The loader wrote 161,304 bytes, reset, and DipStick
+started. **The calibration survived**: `DIPSTICK.SET` keeps its name through
+the `.SET` naming fix, because that name was already derived from the image
+file. No "firmware is incomplete" screen, which is what a part-B check still
+compiled in would have produced.
+
+### Not checked
+
+The simulator was not run: there is no host C compiler on this machine, only
+the ARM one. The patch touches no `.c` or `.h` file and the simulator does not
+use a linker script, so it should be unaffected, but that is an argument, not
+a test. Upstream CI will settle it.

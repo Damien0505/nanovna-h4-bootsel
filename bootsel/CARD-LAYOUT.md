@@ -79,7 +79,7 @@ Fields are separated by `|`:
 # name | file | settings start | settings length | version
 NanoVNA-D | NANOVNAD.BIN | 0x08023800 | 0x1C800 | 1.2.52
 tinyPFA   | TINYPFA.BIN  | 0x08023800 | 0x1C800 | DMTD-0729
-DipStick  | DIPSTICK.BIN | 0x0802D800 | 0x12800 | DT-1.09
+DipStick  | DIPSTICK.BIN | 0x0802D800 | 0x12800 | DT-2.01
 ```
 
 - **name** -- shown in the menu, up to 19 characters. Free text: it names
@@ -108,7 +108,7 @@ measured reasons:
 - **tinyPFA has none.** Its `#define VERSION` is commented out, so the binary
   literally contains `Version:  [p:401, ...`.
 - **DipStick reports the wrong one.** It says `1.2.52`, the NanoVNA-D base
-  version it is forked from, not its own DT-1.09.
+  version it is forked from, not its own DT-2.01.
 - **It would be slow.** The string sits 62-84% of the way into each image, so
   the loader would have to read most of 90-144 KB per entry -- around 330 KB
   off the card -- before it could draw the menu.
