@@ -32,7 +32,10 @@
 #include "ff.h"
 
 #define STATE_MAGIC   0x53425645U   /* "EVBS" little-endian: boot-selector  */
-#define STATE_VERSION 1U
+/* 2: state_t gained file[], so the .SET backup is named after the image file
+ * instead of the menu name. A version-1 page is simply not valid, which means
+ * the menu on the next boot and one more firmware write -- no data is at risk. */
+#define STATE_VERSION 2U
 #define MAX_ENTRIES   8
 #define NAME_LEN      20
 #define FILE_LEN      13            /* 8.3 + NUL                           */
@@ -40,6 +43,7 @@
 typedef struct {
     uint32_t magic, version;
     char     name[NAME_LEN];
+    char     file[FILE_LEN];       /* names the .SET backup -- see path_for() */
     uint32_t image_len, image_crc;
     uint32_t set_start, set_len;
     uint32_t crc;                   /* over everything above               */
@@ -109,7 +113,7 @@ static uint32_t parse_u32(const char *s, const char **endp) {
  * It is drawn on every loader screen on purpose: a bug report that says
  * "the menu looked like this" is worth little without knowing which loader
  * drew it, and the loader is the one component a user cannot query over USB. */
-#define BOOTSEL_VERSION "v0.1.0-alpha"
+#define BOOTSEL_VERSION "v0.1.1-alpha"
 
 #define MARGIN      14
 #define TITLE_Y     14
@@ -203,6 +207,7 @@ static bool write_state(const entry_t *e, uint32_t len, uint32_t crc) {
     s.magic     = STATE_MAGIC;
     s.version   = STATE_VERSION;
     strcopy(s.name, e->name, NAME_LEN);
+    strcopy(s.file, e->file, FILE_LEN);
     s.image_len = len;
     s.image_crc = crc;
     s.set_start = e->set_start;
@@ -319,15 +324,25 @@ static int read_index(void) {
 
 /* ------------------------------------------- settings save and restore */
 
-static void path_for(char *out, const char *name, const char *ext) {
+/* Name a side file after the image file, not after the menu name.  The menu
+ * name is up to 19 characters of free text and was truncated to 8 here, so
+ * "NanoVNA-D" and "NanoVNA-X" both became NanoVNA-.SET and shared one
+ * settings backup: whichever was left last won, and the other was restored
+ * from a file belonging to a different firmware.  The image file name comes
+ * from the index, is already 8.3, and is what the card itself keys on, so
+ * two entries collide here only when they name the same image -- in which
+ * case they are the same firmware and sharing the file is right.
+ * The extension is dropped: FILE.BIN -> /FIRMWARE/FILE.SET. */
+static void path_for(char *out, const char *file, const char *ext) {
     char *p = out;
     for (const char *s = "/FIRMWARE/"; *s; s++) *p++ = *s;
     int i = 0;
-    for (; name[i] && i < 8; i++) {
-        char c = name[i];
-        if (c == ' ' || c == '/' || c == '\\' || c == '.') c = '_';
+    for (; file[i] && file[i] != '.' && i < 8; i++) {
+        char c = file[i];
+        if (c == ' ' || c == '/' || c == '\\') c = '_';
         *p++ = c;
     }
+    if (i == 0) { *p++ = '_'; }      /* a nameless index entry still gets a path */
     for (const char *s = ext; *s; s++) *p++ = *s;
     *p = 0;
 }
@@ -335,7 +350,7 @@ static void path_for(char *out, const char *name, const char *ext) {
 static bool save_settings(const state_t *s) {
     if (!s->set_len) return true;
     char path[32];
-    path_for(path, s->name, ".SET");
+    path_for(path, s->file, ".SET");
     if (f_open(&fil, path, FA_WRITE | FA_CREATE_ALWAYS) != FR_OK) return false;
 
     bool ok = true;
@@ -354,7 +369,7 @@ static bool save_settings(const state_t *s) {
 static bool restore_settings(const entry_t *e) {
     if (!e->set_len) return true;
     char path[32];
-    path_for(path, e->name, ".SET");
+    path_for(path, e->file, ".SET");
     if (f_open(&fil, path, FA_READ) != FR_OK) return true;   /* none yet: fine */
 
     bool ok = true;

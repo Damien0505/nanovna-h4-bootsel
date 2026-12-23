@@ -114,7 +114,10 @@ what makes adding a fourth firmware a card-only operation.
 4. If held (or state page is blank/invalid): draw a text menu of `*.BIN`
    files found in `/FIRMWARE` on the card, pick with the jog wheel.
 5. On a new selection:
-   a. Copy the current settings region out to `/FIRMWARE/<current>.SET`.
+   a. Copy the current settings region out to `/FIRMWARE/<current>.SET`,
+      named after that firmware's **image file**, not its menu name: the
+      menu name is free text and two entries may share their first 8
+      characters, which once made two firmwares share one backup.
    b. Erase + program the app slot from the chosen `.BIN`.
    c. Restore `/FIRMWARE/<chosen>.SET` into the settings region if present,
       else erase it so the firmware initialises its own defaults.

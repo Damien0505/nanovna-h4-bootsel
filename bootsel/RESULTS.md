@@ -1016,3 +1016,71 @@ boot selector it buys nothing. Two routes, neither free:
 Note also that `add-firmware.sh` takes `build/*.bin`, which under DT-2.0 is
 part A alone. It would build, flash, fail `dt_partb_check` and drop to update
 mode -- safe, but broken, and worth a guard before anyone tries it.
+
+## Two firmwares shared one settings backup -- 23 December 2026
+
+Found while putting a single-part DipStick DT-2.01 image on the card, by
+reading the card's own directory before copying anything:
+
+```
+DIPSTICK.SET      75,776 bytes   = 0x12800, DipStick's settings length
+TINYPFA.SET      116,736 bytes   = 0x1C800, tinyPFA's
+NANOVNA-.SET     145,408 bytes   = 0x23800, NanoVNA-X's
+```
+
+Three `.SET` files for four firmwares, and the third named after neither
+firmware. `path_for()` built the backup's name from the **menu name**, cut to
+8 characters:
+
+```c
+for (; name[i] && i < 8; i++) { ... }      /* "NanoVNA-D" -> "NanoVNA-" */
+```
+
+`NanoVNA-D` and `NanoVNA-X` both cut to `NanoVNA-`, so they shared one file.
+`restore_settings()` reads `e->set_len` bytes from it with no check of what it
+holds, so selecting NanoVNA-D would have programmed the first 116,736 bytes of
+**NanoVNA-X's** settings region into NanoVNA-D's region at `0x08023800`: not a
+missing calibration, a calibration made of another firmware's bytes. The file
+length says NanoVNA-X wrote it last, so NanoVNA-D's saved calibration was
+already gone before this was noticed.
+
+This was introduced on 22 December by adding NanoVNA-X as a fourth firmware.
+The two earlier "calibration survived a switch" results on NanoVNA-D were
+real; there were only three firmwares then, and no two of their names collided.
+A latent trap in a function written for three entries, sprung by the fourth.
+
+`CARD-LAYOUT.md` had the rule written down -- "Its first 8 characters,
+sanitised, also name the `.SET` backup file, so keep the first 8 distinct" --
+and the entry added for NanoVNA-X broke it. Writing a constraint in the
+documentation does not enforce it. It is now in a test.
+
+### The fix
+
+Name the backup from the **image file** in `INDEX.TXT` instead:
+`NANOVNAD.BIN` saves to `NANOVNAD.SET`. That name is already 8.3, so nothing
+is truncated, and it is distinct per entry because it names a distinct file on
+the card. Two entries collide only if they name the same image, in which case
+they are the same firmware and one backup is correct.
+
+`state_t` gained `file[13]`, so `STATE_VERSION` went to 2 and a page written
+by an older loader is not valid: the menu appears once more and one more
+firmware write happens. Nothing stored is at risk. The loader grew from 11,528
+to 11,572 bytes of 14,336.
+
+### Verified
+
+- `t_set_name_collision` in `test_boot.py`: installs `NanoVNA-D`, switches to
+  `NanoVNA-X`, and checks the card holds `NANOVNAD.SET` and no
+  `NANOVNA-.SET`. **48 passed, 0 failed.**
+- The same test against the old naming, with only the two call sites reverted:
+  **46 passed, 2 failed**, failing exactly on those two checks. A test that
+  has not been seen to fail proves nothing, and this one has.
+- `diag.py check`: all four firmwares still keep VTOR at `0x08004000`.
+- `diag.py card /k/FIRMWARE`: card looks good, all four enter the slot.
+
+### On the card
+
+`NANOVNA-.SET` was renamed to `NANOVNAX.SET`, which its length identifies it
+as. NanoVNA-X keeps its saved settings. NanoVNA-D's are not recoverable -- it
+will erase its region on the next selection and start from the firmware's own
+defaults.

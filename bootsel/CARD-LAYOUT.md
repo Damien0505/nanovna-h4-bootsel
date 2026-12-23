@@ -82,9 +82,14 @@ tinyPFA   | TINYPFA.BIN  | 0x08023800 | 0x1C800 | DMTD-0729
 DipStick  | DIPSTICK.BIN | 0x0802D800 | 0x12800 | DT-1.09
 ```
 
-- **name** -- shown in the menu, up to 19 characters. Its first 8 characters,
-  sanitised, also name the `.SET` backup file, so keep the first 8 distinct.
-- **file** -- the image in `/FIRMWARE/`.
+- **name** -- shown in the menu, up to 19 characters. Free text: it names
+  nothing on the card, so two entries may share any part of it.
+- **file** -- the image in `/FIRMWARE/`. It also names the `.SET` backup:
+  `NANOVNAD.BIN` saves to `NANOVNAD.SET`. Two entries share a backup only
+  if they name the same image, when they are the same firmware anyway.
+  (Until v0.1.1-alpha the backup was named from the menu name cut to 8
+  characters, so `NanoVNA-D` and `NanoVNA-X` shared one file and one of
+  them was restored from the other's settings. See RESULTS.md.)
 - **settings start / length** -- the flash range that firmware uses for its
   configuration and calibration. The loader saves this range to the card before
   overwriting the slot and restores it when that firmware comes back, which is

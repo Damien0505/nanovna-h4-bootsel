@@ -189,6 +189,50 @@ def t_centre_enters_dfu():
     check("erased nothing", h.erases == 0, "%d pages" % h.erases)
 
 
+def t_set_name_collision():
+    """Two menu names alike in their first 8 characters must not share a .SET.
+
+    "NanoVNA-D" and "NanoVNA-X" both cut to "NanoVNA-", and the loader used to
+    name the settings backup from the menu name: one file served both, so
+    whichever was left last won and the other was restored from a file holding
+    another firmware's settings region.  The backup is named from the image
+    file now, which the index already keeps distinct.
+    """
+    print("\n=== two entries alike in 8 characters keep separate .SET files ===")
+    fw_d = make_fw(8192)
+    fw_x = make_fw(12288)
+    index = ("# name | file | settings start | settings length\n"
+             "NanoVNA-D | NANOVNAD.BIN | 0x08023800 | 0x1C800\n"
+             "NanoVNA-X | NANOVNAX.BIN | 0x0801C800 | 0x23800\n")
+    files = [("NANOVNAD.BIN", fw_d), ("NANOVNAX.BIN", fw_x)]
+
+    # First selection: NanoVNA-D, so there is a firmware to save on the way out.
+    first = Run(card_with(files, index), MENU_THEN_PICK,
+                label="install NanoVNA-D").go().report()
+    st = parse_state(first.h.flash)
+    check("state records the image file", st["file"] == "NANOVNAD.BIN", st["file"])
+    check("state keeps the menu name as written", st["name"] == "NanoVNA-D", st["name"])
+
+    # Second selection: NanoVNA-X.  On the way out the loader saves NanoVNA-D's
+    # settings region, and that file is the one that used to collide.
+    preset = [(0x08003800, bytes(first.h.flash[0x3800:0x4000])),
+              (0x08004000, bytes(first.h.flash[0x4000:0x40000]))]
+    second = Run(card_with(files, index), PICK_SECOND, flash_preset=preset,
+                 label="switch to NanoVNA-X").go().report()
+    check("no die()", second.died is None, repr(second.died))
+    st2 = parse_state(second.h.flash)
+    check("state now records the second image file",
+          st2["file"] == "NANOVNAX.BIN", st2["file"])
+
+    # The card itself: FAT 8.3 directory entries are the name padded to 8 then
+    # the extension padded to 3, so the written name is readable in the image.
+    img = bytes(second.h.sd.img)
+    check("saved NanoVNA-D's settings as NANOVNAD.SET",
+          b"NANOVNADSET" in img)
+    check("wrote no NANOVNA-.SET", b"NANOVNA-SET" not in img)
+    check("the card was written", second.h.sd.writes > 0,
+          "%d writes" % second.h.sd.writes)
+
 def main():
     h, fw = t_fresh_install()
     t_fast_path(h.flash, fw)
@@ -197,6 +241,7 @@ def main():
     t_bad_index_lines()
     t_oversize_image()
     t_centre_enters_dfu()
+    t_set_name_collision()
     print("\n================ %d passed, %d failed" % (len(PASS), len(FAIL)))
     for f in FAIL:
         print("   FAILED: %s" % f)

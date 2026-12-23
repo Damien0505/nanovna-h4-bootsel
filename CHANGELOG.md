@@ -6,6 +6,31 @@ The format is loosely [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions are [semantic](https://semver.org/), with the caveat that nothing is
 stable yet.
 
+## [0.1.1-alpha] — 2026-12-23
+
+### Fixed
+
+- **Two firmwares could share one settings backup, and one of them was
+  restored from the other's.** The `.SET` file was named from the menu name
+  cut to 8 characters, so `NanoVNA-D` and `NanoVNA-X` both became
+  `NANOVNA-.SET`: whichever was left last wrote the file, and selecting the
+  other restored a settings region belonging to a different firmware into it.
+  On the one card this has run on, NanoVNA-D's saved calibration had already
+  been overwritten. The backup is now named from the image file in
+  `INDEX.TXT`, which is 8.3 already and distinct per entry, so a collision
+  means two entries naming the same image -- the same firmware. A regression
+  test covers it (`t_set_name_collision`), and it fails on the old code.
+
+  **Existing cards:** a `.SET` whose name came from a menu name that differs
+  from the image name is now ignored. Rename it to match the image
+  (`NANOVNA-.SET` -> `NANOVNAX.SET`) to keep those settings, or delete it and
+  let the firmware save fresh ones. Its byte length tells you which firmware
+  it belongs to: it is that entry's settings length.
+
+- The state page gained the image file name, so `STATE_VERSION` is 2. A page
+  written by an older loader is not valid, which means the menu on the next
+  boot and one more firmware write. No stored data is at risk.
+
 ## [0.1.0-alpha] — 2026-12-22
 
 First tagged release. **Alpha**: it works on one board, and it rewrites the
@@ -99,4 +124,5 @@ Written up with the wrong theories intact in `bootsel/RESULTS.md`:
   the DFU hatch, so it produced entirely black screenshots while the older
   committed images continued to look correct.
 
+[0.1.1-alpha]: https://github.com/Damien0505/nanovna-h4-bootsel/releases/tag/v0.1.1-alpha
 [0.1.0-alpha]: https://github.com/Damien0505/nanovna-h4-bootsel/releases/tag/v0.1.0-alpha

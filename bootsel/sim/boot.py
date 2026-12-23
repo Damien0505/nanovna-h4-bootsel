@@ -54,11 +54,21 @@ def cstr(uc, addr, limit=120):
 
 
 def parse_state(flash):
+    """The loader's state page (state_t in loader/main.c).
+
+    Offsets are spelled out rather than computed, so a change to state_t shows up
+    here as a failing test instead of a silently misread page:
+
+        0x00 magic, 0x04 version, 0x08 name[20], 0x1C file[13],
+        (3 bytes of padding), 0x2C image_len, image_crc, set_start, set_len, crc
+    """
     magic, version = struct.unpack_from("<II", flash, 0x3800)
     name = bytes(flash[0x3808:0x381C]).split(b"\x00")[0].decode("latin1")
-    ln, crc, ss, sl, own = struct.unpack_from("<5I", flash, 0x381C)
-    return dict(magic=magic, version=version, name=name, image_len=ln,
-                image_crc=crc, set_start=ss, set_len=sl, own_crc=own)
+    file = bytes(flash[0x381C:0x3829]).split(b"\x00")[0].decode("latin1")
+    ln, crc, ss, sl, own = struct.unpack_from("<5I", flash, 0x382C)
+    return dict(magic=magic, version=version, name=name, file=file,
+                image_len=ln, image_crc=crc, set_start=ss, set_len=sl,
+                own_crc=own)
 
 
 def jog_script(*windows):
