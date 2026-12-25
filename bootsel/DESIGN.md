@@ -38,6 +38,11 @@ in the same place in every fork; see the note on tree shape below.
 | DipStick DT-2.01 (single part, `DT_SINGLE_PART=1`) | 182 KB | `0x0802D800` | 0x12800 = 74 KB | 161,304 B |
 | NanoVNA-X 0.9.106 (ZK, `-Os`) | 114 KB | `0x0801C800` | 0x23800 = 142 KB | 98,076 B |
 
+`DT_SINGLE_PART=1` is an upstream DipStick build option, off by default, which
+upstream does not build or support: this project keeps it compiling. Without it
+the H4 image is two parts around the stock calibration slot and cannot be
+relinked; see [RESULTS.md](RESULTS.md).
+
 DipStick is the size driver in absolute terms, 60% larger than NanoVNA-D. But
 **NanoVNA-X is the tightest**: its settings region starts lowest, so it has only
 100,352 bytes of app space and uses 98,076 of them. It does not fit at all at

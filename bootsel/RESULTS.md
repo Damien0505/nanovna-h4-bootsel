@@ -1140,3 +1140,34 @@ The simulator was not run: there is no host C compiler on this machine, only
 the ARM one. The patch touches no `.c` or `.h` file and the simulator does not
 use a linker script, so it should be unaffected, but that is an argument, not
 a test. Upstream CI will settle it.
+
+
+## The single-part option is merged upstream -- 25 December 2026
+
+HamRadioDude/NanoVNA-DipStick#387 is **merged**, as commit `10ee7c8` on
+upstream `main`, and #368 is closed. `DT_SINGLE_PART=1` is now a plain
+upstream build option rather than a patch this project carries.
+
+The maintainer rebuilt every model on top of it and reports what the patch
+claimed: with the option off every released file is byte for byte the same,
+and with it on the H4 builds as one image ending below DipStick's own slots.
+The CI run on the merge commit **passed**, which settles the one thing this
+project could not check -- the simulator, for want of a host C compiler.
+
+The hold before the merge was a reading of the house rule, not the work: the
+rule said no new build options for optional features, and the maintainer had
+taken that to mean anything in the code must be built, tested and supported by
+the project. It was rewritten the same day to say that optional build options
+may live in the code, off by default, byte-identical releases when off, and
+that *the project does not build, release or support them*.
+
+### What that leaves on this side
+
+The option is unsupported upstream by that rule, explicitly: "whoever adds an
+option keeps it compiling as the code changes, and an option that stops
+building may be removed." So a DipStick release that breaks the single-part
+layout is this project's problem to find, and the place to find it is a build
+against upstream `main`, not a release of this loader. Two things in upstream
+CI do the watching if they keep running: `tools/check_f303_ld.py`, which fails
+the build when the two H4 linker scripts drift, and the `DT_SINGLE_PART=1`
+build step itself.
